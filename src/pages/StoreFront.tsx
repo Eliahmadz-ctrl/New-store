@@ -79,6 +79,8 @@ export default function StoreFront({
   deliveryLocations,
   onCreateOrder,
   onSwitchToOwner,
+  orderingAvailable = true,
+  loadingShared = false,
 }: {
   products: Product[];
   iPhones: IPhoneModel[];
@@ -86,6 +88,8 @@ export default function StoreFront({
   deliveryLocations: DeliveryLocation[];
   onCreateOrder: (order: CustomerOrder) => Promise<void>;
   onSwitchToOwner: () => void;
+  orderingAvailable?: boolean;
+  loadingShared?: boolean;
 }) {
   const [activeCat, setActiveCat] = useState("All");
   const [search, setSearch] = useState("");
@@ -138,6 +142,7 @@ export default function StoreFront({
       try { id = decodeURIComponent(window.location.hash.slice("#product/".length)); } catch { return; }
       const product = storefrontProducts.find(item => item.id === id);
       if (product) { setSelectedProduct(product); setSelectedColor(getVariants(product)[0].color); setMediaIndex(0); }
+      else setSelectedProduct(null);
     }
     syncProductFromAddress();
     window.addEventListener("popstate", syncProductFromAddress);
@@ -193,6 +198,7 @@ export default function StoreFront({
   const smsUrl = `sms:${settings.phone.replace(/\s/g, "")}?&body=${buildOrderMessage()}`;
 
   function addToCart(product: Product, color: string) {
+    if (!orderingAvailable) return;
     setOrderSuccess("");
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id && i.color === color);
@@ -238,7 +244,7 @@ export default function StoreFront({
   }
 
   async function submitOrder() {
-    if (!cart.length || orderSuccess || orderPending) return;
+    if (!orderingAvailable || !cart.length || orderSuccess || orderPending) return;
     if (!selectedDelivery) { setOrderError("No delivery options are available. Please contact the store."); return; }
     if (!customerName.trim() || !customerPhone.trim()) { setOrderError("Please provide your name and phone number."); return; }
     setOrderError(""); setOrderPending(true);
@@ -404,7 +410,7 @@ export default function StoreFront({
                   <button type="button" onClick={(e) => { e.stopPropagation(); openProduct(product); }} className="mt-2 text-xs font-semibold underline text-gray-500">View details</button>
                   <div className="mt-2 flex items-center justify-between">
                     <span className="text-base sm:text-lg font-bold text-[#1a1a1a]">{K(product.unitPrice)}</span>
-                    <button onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
+                    <button aria-label={`Add ${product.name} to cart`} disabled={!orderingAvailable} onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="disabled:opacity-40 w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
                     </button>
                   </div>
@@ -564,7 +570,7 @@ export default function StoreFront({
                   })}</div>
                 </div>
                 <div className="mt-6 flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{selectedColor}</span><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${colorStock > 0 ? "bg-[#edf6ee] text-green-700" : "bg-red-50 text-red-600"}`}>{colorStock > 0 ? `${colorStock} available` : "Out of stock"}{cartQtyForColor > 0 ? ` (${cartQtyForColor} in bag)` : ""}</span></div>
-                <button disabled={colorStock <= 0} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{colorStock > 0 ? `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}` : "Out of stock"}</button>
+                <button disabled={!orderingAvailable || colorStock <= 0} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{!orderingAvailable ? (loadingShared ? "Updating availability…" : "Ordering unavailable") : colorStock > 0 ? `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}` : "Out of stock"}</button>
                 <div className="mt-6 flex gap-4 border-t border-[#f0ece6] pt-6 text-sm text-gray-600"><span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f5ede2] text-lg" style={{ color: accent }}>↗</span><div><h2 className="font-bold text-[#3a332c]">Ordering &amp; delivery</h2><p className="mt-1 leading-relaxed text-[#807970]">Choose your delivery location at checkout to see the applicable fee. Questions? <a className="font-semibold underline underline-offset-2" style={{ color: accent }} href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noreferrer">Contact us on WhatsApp</a>.</p></div></div>
               </div>
             </div>
@@ -647,7 +653,7 @@ export default function StoreFront({
                           <div className="flex justify-between text-lg font-bold border-t border-gray-200 pt-2"><span>Grand Total</span><span>{K(grandTotal)}</span></div>
                         </div>
                         {orderError && <p role="alert" className="text-sm text-red-700">{orderError}</p>}
-                        <button onClick={submitOrder} disabled={orderPending} className="block w-full rounded-full py-4 text-center font-semibold text-white transition-colors disabled:opacity-50" style={{ backgroundColor: accent }}>{orderPending ? "Submitting…" : "Submit Order to Owner"}</button>
+                        <button onClick={submitOrder} disabled={orderPending || !orderingAvailable} className="block w-full rounded-full py-4 text-center font-semibold text-white transition-colors disabled:opacity-50" style={{ backgroundColor: accent }}>{orderPending ? "Submitting…" : "Submit Order to Owner"}</button>
                       </>
                     )}
                   </div>

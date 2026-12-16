@@ -215,3 +215,22 @@ test("a product with one photo does not create a cropped duplicate", async () =>
     assert.equal(viewer.queryByRole("button", { name: "Next full photo" }), null);
   } finally { cleanup(); dom.window.close(); }
 });
+
+test("ordering is disabled for the snapshot and enabled when shared data is ready", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  dom.window.HTMLElement.prototype.scrollTo = function() {};
+  dom.window.scrollTo = function() {};
+  const { render, fireEvent, cleanup } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const props = { products: [defaults[0]], iPhones: [], settings, deliveryLocations: defaultDeliveryLocations, onCreateOrder: async () => {}, onSwitchToOwner: () => {} };
+  try {
+    const ui = render(<StoreFront {...props} orderingAvailable={false} loadingShared />);
+    assert.ok(ui.getByRole("button", { name: `Add ${defaults[0].name} to cart` }).matches(':disabled'));
+    fireEvent.click(ui.getByRole("button", { name: "View details" }));
+    assert.ok(ui.getByRole("button", { name: "Updating availability…" }).matches(':disabled'));
+    ui.rerender(<StoreFront {...props} orderingAvailable loadingShared={false} />);
+    assert.ok(!ui.getByRole("button", { name: /Add .* to Cart/ }).matches(':disabled'));
+  } finally { cleanup(); dom.window.close(); }
+});
