@@ -48,5 +48,3 @@ Customers can open a dedicated product details page to see its description, addi
 ### Initial storefront snapshot
 
 Production builds capture the public storefront from `https://new-store-omega.vercel.app/api/load-data` and embed only public catalog, settings, and delivery fields as the initial preview. Live shared data replaces it after loading; ordering stays disabled until that succeeds. A production build fails if the public snapshot cannot be fetched, rather than publishing an old or empty preview. Non-production builds use the local starter data. Owner records and costs are not included in the snapshot, and it is not used by the dashboard reset action or written back to shared storage.
-
-The `2026-12-16-v1` catalogue-copy migration runs once during a production build. It checks product IDs, names and previous copy, then atomically updates only descriptions and details; a marker prevents it from overwriting later owner edits. If the catalogue changed, the build stops without writing the migration.

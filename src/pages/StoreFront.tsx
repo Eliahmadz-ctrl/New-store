@@ -11,6 +11,7 @@ import {
   variantStock,
 } from "../data";
 import { galleryWithExamples } from "../lib/media";
+import { ApiError } from "../lib/blobsClient";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
 
 function K(n: number) {
@@ -81,6 +82,7 @@ export default function StoreFront({
   onSwitchToOwner,
   orderingAvailable = true,
   loadingShared = false,
+  onRefreshCatalog,
 }: {
   products: Product[];
   iPhones: IPhoneModel[];
@@ -90,6 +92,7 @@ export default function StoreFront({
   onSwitchToOwner: () => void;
   orderingAvailable?: boolean;
   loadingShared?: boolean;
+  onRefreshCatalog?: () => Promise<{ products: Product[]; iPhones: IPhoneModel[]; deliveryLocations: DeliveryLocation[] }>;
 }) {
   const [activeCat, setActiveCat] = useState("All");
   const [search, setSearch] = useState("");
@@ -198,10 +201,12 @@ export default function StoreFront({
   const smsUrl = `sms:${settings.phone.replace(/\s/g, "")}?&body=${buildOrderMessage()}`;
 
   function addToCart(product: Product, color: string) {
-    if (!orderingAvailable) return;
+    if (!orderingAvailable || orderPending) return;
     setOrderSuccess("");
     setCart((prev) => {
       const existing = prev.find((i) => i.product.id === product.id && i.color === color);
+      const limit = Math.min(100, variantStock(product, color));
+      if (limit <= (existing?.qty ?? 0)) return prev;
       if (existing)
         return prev.map((i) =>
           i.product.id === product.id && i.color === color ? { ...i, qty: i.qty + 1 } : i
@@ -220,7 +225,7 @@ export default function StoreFront({
     setCart((prev) =>
       prev
         .map((i) =>
-          i.product.id === id && i.color === color ? { ...i, qty: Math.max(0, i.qty + delta) } : i
+          i.product.id === id && i.color === color ? { ...i, qty: Math.max(0, Math.min(100, variantStock(i.product, i.color), i.qty + delta)) } : i
         )
         .filter((i) => i.qty > 0)
     );
@@ -272,8 +277,44 @@ export default function StoreFront({
     try {
       await onCreateOrder(order);
       setOrderSuccess("Order sent! Use WhatsApp, email or SMS below to notify the owner.");
-    } catch (err) { setOrderError(err instanceof Error ? err.message : "Could not send order. Please try again."); }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && onRefreshCatalog) {
+        try {
+          const latest = await onRefreshCatalog();
+          const available = [...latest.products.filter(p => p.id !== "iphone-7-99-product"), ...latest.iPhones.map(phoneProductFromIPhone)];
+          let changed = false;
+          const updated = cart.flatMap(item => {
+            const product = available.find(p => p.id === item.product.id);
+            const stock = product ? Math.min(100, variantStock(product, item.color)) : 0;
+            if (!product || stock <= 0) { changed = true; return []; }
+            const qty = Math.min(item.qty, stock);
+            if (qty !== item.qty || product.unitPrice !== item.product.unitPrice || product.name !== item.product.name) changed = true;
+            return [{ ...item, product, qty }];
+          });
+          const delivery = latest.deliveryLocations.find(location => location.id === selectedDelivery.id);
+          if (!delivery || delivery.fee !== selectedDelivery.fee || delivery.name !== selectedDelivery.name) changed = true;
+          if (!delivery) setDeliveryLocationId(latest.deliveryLocations[0]?.id ?? "");
+          setCart(updated);
+          setOrderError(changed
+            ? "Your cart or delivery options changed. We updated them; please review the details before placing your order again."
+            : "We checked the latest availability but could not place the order. Please try again or contact the store.");
+        } catch {
+          setOrderError("We could not check the latest availability. Your cart is still here; please try again or contact the store.");
+        }
+      } else setOrderError(err instanceof Error ? err.message : "Could not send order. Please try again.");
+    }
     finally { setOrderPending(false); }
+  }
+
+  function startAnotherOrder() {
+    setCart([]);
+    setOrderSuccess("");
+    setOrderError("");
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerEmail("");
+    setOrderNote("");
+    setCartOpen(false);
   }
 
   function handleLogoClick() {
@@ -410,7 +451,7 @@ export default function StoreFront({
                   <button type="button" onClick={(e) => { e.stopPropagation(); openProduct(product); }} className="mt-2 text-xs font-semibold underline text-gray-500">View details</button>
                   <div className="mt-2 flex items-center justify-between">
                     <span className="text-base sm:text-lg font-bold text-[#1a1a1a]">{K(product.unitPrice)}</span>
-                    <button aria-label={`Add ${product.name} to cart`} disabled={!orderingAvailable} onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="disabled:opacity-40 w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
+                    <button aria-label={`Add ${product.name} to cart`} disabled={!orderingAvailable || orderPending || Math.min(100, variantStock(product, vars[0].color)) <= (cart.find(i => i.product.id === product.id && i.color === vars[0].color)?.qty ?? 0)} onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="disabled:opacity-40 w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
                     </button>
                   </div>
@@ -570,7 +611,7 @@ export default function StoreFront({
                   })}</div>
                 </div>
                 <div className="mt-6 flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{selectedColor}</span><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${colorStock > 0 ? "bg-[#edf6ee] text-green-700" : "bg-red-50 text-red-600"}`}>{colorStock > 0 ? `${colorStock} available` : "Out of stock"}{cartQtyForColor > 0 ? ` (${cartQtyForColor} in bag)` : ""}</span></div>
-                <button disabled={!orderingAvailable || colorStock <= 0} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{!orderingAvailable ? (loadingShared ? "Updating availability…" : "Ordering unavailable") : colorStock > 0 ? `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}` : "Out of stock"}</button>
+                <button disabled={!orderingAvailable || orderPending || Math.min(100, colorStock) <= cartQtyForColor} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{!orderingAvailable ? (loadingShared ? "Updating availability…" : "Ordering unavailable") : colorStock <= 0 ? "Out of stock" : cartQtyForColor >= Math.min(100, colorStock) ? "Maximum available in cart" : `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}`}</button>
                 <div className="mt-6 flex gap-4 border-t border-[#f0ece6] pt-6 text-sm text-gray-600"><span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f5ede2] text-lg" style={{ color: accent }}>↗</span><div><h2 className="font-bold text-[#3a332c]">Ordering &amp; delivery</h2><p className="mt-1 leading-relaxed text-[#807970]">Choose your delivery location at checkout to see the applicable fee. Questions? <a className="font-semibold underline underline-offset-2" style={{ color: accent }} href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noreferrer">Contact us on WhatsApp</a>.</p></div></div>
               </div>
             </div>
@@ -592,7 +633,7 @@ export default function StoreFront({
             {/* Scrollable body — items + checkout together */}
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {cart.length === 0 ? (
-                <div className="text-center py-20"><p className="text-5xl mb-4">🛒</p><p className="font-semibold text-gray-900">Cart is empty</p></div>
+                <div className="text-center py-20"><p className="text-5xl mb-4">🛒</p><p className="font-semibold text-gray-900">Cart is empty</p>{orderError && <p role="alert" className="mt-4 text-sm text-red-700">{orderError}</p>}</div>
               ) : (
                 <>
                   {/* Cart Items */}
@@ -604,13 +645,13 @@ export default function StoreFront({
                           <p className="font-semibold text-sm truncate">{item.product.name}</p>
                           <p className="text-sm text-gray-500">{K(item.product.unitPrice)} | {item.color}</p>
                           <div className="mt-2 flex items-center gap-3">
-                            <button onClick={() => updateQty(item.product.id, item.color, -1)} className="w-7 h-7 flex items-center justify-center bg-white border border-gray-200 rounded-full text-sm font-bold">−</button>
+                            <button aria-label={`Decrease ${item.product.name} quantity`} disabled={orderPending} onClick={() => updateQty(item.product.id, item.color, -1)} className="w-7 h-7 flex items-center justify-center bg-white border border-gray-200 rounded-full text-sm font-bold">−</button>
                             <span className="text-sm font-bold w-6 text-center">{item.qty}</span>
-                            <button onClick={() => updateQty(item.product.id, item.color, 1)} className="w-7 h-7 flex items-center justify-center bg-white border border-gray-200 rounded-full text-sm font-bold">+</button>
+                            <button aria-label={`Increase ${item.product.name} quantity`} disabled={orderPending || item.qty >= Math.min(100, variantStock(item.product, item.color))} onClick={() => updateQty(item.product.id, item.color, 1)} className="w-7 h-7 flex items-center justify-center bg-white border border-gray-200 rounded-full text-sm font-bold">+</button>
                           </div>
                         </div>
                         <div className="flex flex-col items-end justify-between shrink-0">
-                          <button onClick={() => removeFromCart(item.product.id, item.color)} className="text-gray-400 hover:text-red-500"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg></button>
+                          <button aria-label={`Remove ${item.product.name}`} disabled={orderPending} onClick={() => removeFromCart(item.product.id, item.color)} className="text-gray-400 hover:text-red-500"><svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg></button>
                           <p className="text-sm font-bold">{K(item.product.unitPrice * item.qty)}</p>
                         </div>
                       </div>
@@ -628,6 +669,7 @@ export default function StoreFront({
                           <a href={emailUrl} className="rounded-full bg-gray-200 px-3 py-3 text-xs font-bold text-gray-700 text-center">Email</a>
                           <a href={smsUrl} className="rounded-full bg-gray-200 px-3 py-3 text-xs font-bold text-gray-700 text-center">SMS</a>
                         </div>
+                        <button type="button" onClick={startAnotherOrder} className="mt-4 rounded-full bg-[#1a1a1a] px-5 py-3 text-xs font-bold text-white">Start another order</button>
                       </div>
                     ) : (
                       <>

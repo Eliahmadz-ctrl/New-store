@@ -1,13 +1,21 @@
 const BASE = "/api";
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); this.name = "ApiError"; }
+}
 async function request(path: string, init?: RequestInit): Promise<any> {
   const res = await fetch(`${BASE}/${path}`, { ...init, headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) } });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
+    throw new ApiError(body.error || `Request failed (${res.status})`, res.status);
   }
   return res.json();
 }
-export const loadAllBlobs = () => request("load-data");
+export async function loadAllBlobs() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try { return await request("load-data", { cache: "no-store", signal: controller.signal }); }
+  finally { clearTimeout(timeout); }
+}
 export const login = (password: string) => request("owner-session", { method: "POST", body: JSON.stringify({ password }) });
 export const logout = () => request("owner-session", { method: "DELETE" });
 export const createOrder = (order: unknown) => request("orders", { method: "POST", body: JSON.stringify(order) });

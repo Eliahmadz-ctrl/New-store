@@ -5,7 +5,6 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { publicSnapshot } from "./src/lib/storefrontSnapshot.mjs";
-import { applyProductionProductCopy } from "./scripts/apply-product-copy.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,9 +15,6 @@ function storefrontSnapshot() {
   const id = "virtual:storefront-snapshot";
   return {
     name: "storefront-snapshot",
-    async buildStart() {
-      if (process.env.VERCEL_ENV === "production") await applyProductionProductCopy();
-    },
     resolveId(source: string) { if (source === id) return `\0${id}`; },
     async load(source: string) {
       if (source !== `\0${id}`) return;

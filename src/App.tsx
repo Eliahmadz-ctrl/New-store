@@ -17,6 +17,9 @@ function useOwnerSave(key: string, value: unknown, owner: boolean, onError: (mes
 export default function App() {
   const [view, setView] = useState<"store" | "login" | "owner">("store");
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [shared, setShared] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -42,11 +45,24 @@ export default function App() {
   }
   useEffect(() => {
     let cancelled = false;
-    loadAllBlobs().then(data => { if (!cancelled) { applyData(data, false); setShared(true); } })
-      .catch(() => { if (!cancelled) setShared(false); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; cancelSaves(); };
-  }, []);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setLoading(true);
+    setShared(false);
+    function load(attempt: number) {
+      loadAllBlobs().then(data => {
+        if (cancelled) return;
+        if (viewRef.current === "store") { applyData(data, false); setShared(true); }
+        setLoading(false);
+      }).catch(() => {
+        if (cancelled) return;
+        if (attempt < 2 && viewRef.current === "store") { timer = setTimeout(() => load(attempt + 1), 1000 * (attempt + 1)); return; }
+        if (viewRef.current === "store") setShared(false);
+        setLoading(false);
+      });
+    }
+    load(0);
+    return () => { cancelled = true; if (timer) clearTimeout(timer); cancelSaves(); };
+  }, [loadAttempt]);
   useEffect(() => {
     if (!owner) return;
     const id = window.setInterval(() => {
@@ -60,6 +76,17 @@ export default function App() {
   useOwnerSave("sales", sales, owner, setError);
   useOwnerSave("deliveryLocations", deliveryLocations, owner, setError);
 
+  async function refreshStoreCatalog() {
+    const data = await loadAllBlobs();
+    applyData(data, false);
+    setShared(true);
+    return {
+      products: Array.isArray(data.products) ? data.products as Product[] : defaultProducts,
+      iPhones: Array.isArray(data.iphones) ? data.iphones as IPhoneModel[] : defaultIPhones,
+      deliveryLocations: Array.isArray(data.deliveryLocations) ? data.deliveryLocations as DeliveryLocation[] : defaultDeliveryLocations,
+    };
+  }
+
   async function signIn(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
     try { await login(password); const data = await loadAllBlobs(); applyData(data, true); setShared(true); setPassword(""); setView("owner"); }
@@ -69,8 +96,8 @@ export default function App() {
   async function signOut() {
     try { await flushSaves(); await logout(); }
     catch (err) { setError(`Could not save changes or sign out: ${err instanceof Error ? err.message : "Please retry."}`); return; }
-    cancelSaves(); setView("store"); setSales(defaultSales); setOrders(defaultOrders); setError("");
-    try { const data = await loadAllBlobs(); applyData(data, false); }
+    cancelSaves(); setShared(false); setView("store"); setSales(defaultSales); setOrders(defaultOrders); setError("");
+    try { const data = await loadAllBlobs(); applyData(data, false); setShared(true); }
     catch { setShared(false); applyData({}, false); }
   }
   const updateOrders: Dispatch<SetStateAction<CustomerOrder[]>> = (action) => {
@@ -84,9 +111,9 @@ export default function App() {
   }
   return <>
     {loading && <div className="fixed top-0 inset-x-0 z-[100] bg-[#1d1d1f] text-white text-xs font-semibold text-center py-2">Store preview · Updating availability and prices…</div>}
-    {!loading && !shared && <div className="fixed top-0 inset-x-0 z-[100] bg-amber-500 text-white text-xs font-semibold text-center py-2 px-4">Shared storage unavailable. Orders cannot be submitted until the store is configured.</div>}
-    {view === "store" && <StoreFront products={products} iPhones={iPhones} settings={settings} deliveryLocations={deliveryLocations} orderingAvailable={shared} loadingShared={loading} onCreateOrder={async order => { if (!shared) throw new Error("Shared storage is unavailable. Please contact the store directly."); await createOrder(order); }} onSwitchToOwner={() => { setError(""); setView("login"); }} />}
-    {view === "login" && <main className="min-h-screen bg-[#fafafa] flex items-center justify-center p-6"><form onSubmit={signIn} className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl"><p className="text-xs tracking-widest uppercase text-gray-400 font-bold">Eliah & Co.</p><h1 className="mt-3 text-2xl font-black">Owner sign in</h1><p className="mt-2 text-sm text-gray-500">Enter the owner password to access the dashboard.</p><label className="block mt-6 text-sm font-semibold">Password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3" /></label>{error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}<button disabled={busy} className="mt-5 w-full rounded-full bg-[#1d1d1f] text-white font-semibold py-3">{busy ? "Signing in…" : "Sign in"}</button><button type="button" onClick={() => { setPassword(""); setError(""); setView("store"); }} className="mt-4 w-full text-sm text-gray-500">Back to store</button></form></main>}
+    {view === "store" && !loading && !shared && <div className="fixed top-0 inset-x-0 z-[100] bg-amber-500 text-white text-xs font-semibold text-center py-2 px-4">Shared storage is unavailable. Orders are paused. <button type="button" onClick={() => setLoadAttempt(attempt => attempt + 1)} className="ml-2 underline">Retry connection</button></div>}
+    {view === "store" && <StoreFront products={products} iPhones={iPhones} settings={settings} deliveryLocations={deliveryLocations} orderingAvailable={shared} loadingShared={loading} onRefreshCatalog={refreshStoreCatalog} onCreateOrder={async order => { if (!shared) throw new Error("Shared storage is unavailable. Please contact the store directly."); await createOrder(order); }} onSwitchToOwner={() => { setError(""); setView("login"); }} />}
+    {view === "login" && <main className="min-h-screen bg-[#fafafa] flex items-center justify-center p-6"><form onSubmit={signIn} className="w-full max-w-md rounded-3xl bg-white p-8 shadow-xl"><p className="text-xs tracking-widest uppercase text-gray-400 font-bold">Eliah & Co.</p><h1 className="mt-3 text-2xl font-black">Owner sign in</h1><p className="mt-2 text-sm text-gray-500">Enter the owner password to access the dashboard.</p><label className="block mt-6 text-sm font-semibold">Password<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required className="mt-2 w-full rounded-xl border border-gray-300 px-4 py-3" /></label>{error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}<button disabled={busy} className="mt-5 w-full rounded-full bg-[#1d1d1f] text-white font-semibold py-3">{busy ? "Signing in…" : "Sign in"}</button><button type="button" onClick={() => { setPassword(""); setError(""); setView("store"); if (!shared && !loading) setLoadAttempt(attempt => attempt + 1); }} className="mt-4 w-full text-sm text-gray-500">Back to store</button></form></main>}
     {owner && <>{(!notificationsConfigured.email || !notificationsConfigured.sms) && <div role="status" className="bg-amber-100 text-amber-900 text-sm text-center p-3">Order alerts need setup: {!notificationsConfigured.email && "email"}{!notificationsConfigured.email && !notificationsConfigured.sms && " and "}{!notificationsConfigured.sms && "SMS"}. Orders are saved, but these alerts will not be sent until configured.</div>}{error && <div role="alert" className="sticky top-0 z-[100] bg-red-700 text-white text-sm text-center p-3">{error} <button onClick={() => setError("")} className="underline">Dismiss</button></div>}<OwnerDashboard products={products} setProducts={setProducts} iPhones={iPhones} setIPhones={setIPhones} settings={settings} setSettings={setSettings} sales={sales} setSales={setSales} orders={orders} setOrders={updateOrders} deliveryLocations={deliveryLocations} setDeliveryLocations={setDeliveryLocations} onResetData={resetAllData} onSwitchToStore={signOut} /></>}
   </>;
 }

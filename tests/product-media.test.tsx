@@ -234,3 +234,75 @@ test("ordering is disabled for the snapshot and enabled when shared data is read
     assert.ok(!ui.getByRole("button", { name: /Add .* to Cart/ }).matches(':disabled'));
   } finally { cleanup(); dom.window.close(); }
 });
+
+test("checkout updates a changed cart without refreshing or submitting twice", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  dom.window.HTMLElement.prototype.scrollTo = function() {};
+  dom.window.scrollTo = function() {};
+  const { render, fireEvent, cleanup, waitFor } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const { ApiError } = await import("../src/lib/blobsClient");
+  const product: Product = { ...defaults[0], unitPrice: 55, variants: [{ color: "Black", stock: 2, image: "" }] };
+  const updated: Product = { ...product, unitPrice: 65, variants: [{ color: "Black", stock: 1, image: "" }] };
+  const locations = defaultDeliveryLocations.map(location => location.id === "pickup-kitwe" ? { ...location, fee: 5 } : location);
+  const orders: any[] = [];
+  let refreshes = 0;
+  try {
+    function Shop() {
+      const [catalog, setCatalog] = useState({ products: [product], deliveryLocations: defaultDeliveryLocations });
+      return <StoreFront products={catalog.products} iPhones={[]} settings={settings} deliveryLocations={catalog.deliveryLocations}
+        onCreateOrder={async order => { orders.push(order); if (orders.length === 1) throw new ApiError("Price or stock changed. Refresh and try again.", 409); }}
+        onRefreshCatalog={async () => { refreshes++; setCatalog({ products: [updated], deliveryLocations: locations }); return { products: [updated], iPhones: [], deliveryLocations: locations }; }} onSwitchToOwner={() => {}} />;
+    }
+    const ui = render(<Shop />);
+    fireEvent.click(ui.getByRole("button", { name: "View details" }));
+    fireEvent.click(ui.getByRole("button", { name: /Add Black to Cart/ }));
+    fireEvent.click(ui.getByRole("button", { name: /Add Black to Cart/ }));
+    assert.ok(ui.getByRole("button", { name: "Maximum available in cart" }).matches(":disabled"));
+    fireEvent.click(ui.getByRole("button", { name: "Bag (2)" }));
+    assert.ok(ui.getByRole("button", { name: `Increase ${product.name} quantity` }).matches(":disabled"));
+    fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
+    fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "12345" } });
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    await waitFor(() => assert.match(ui.getByRole("alert").textContent || "", /review the details/i));
+    assert.equal(orders.length, 1);
+    assert.equal(refreshes, 1);
+    assert.equal((ui.getByPlaceholderText("Full Name") as HTMLInputElement).value, "Jane");
+    assert.match(ui.getByText(/K65 \| Black/).textContent || "", /K65/);
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    await waitFor(() => assert.ok(ui.getByText(/Order sent!/)));
+    assert.equal(orders.length, 2);
+    assert.equal(orders[1].items[0].price, 65);
+    assert.equal(orders[1].items[0].qty, 1);
+    assert.equal(orders[1].deliveryFee, 5);
+    assert.equal(orders[1].total, 70);
+    fireEvent.click(ui.getByRole("button", { name: "Start another order" }));
+    assert.ok(ui.getByRole("button", { name: "Bag (0)" }));
+  } finally { cleanup(); dom.window.close(); }
+});
+
+test("checkout keeps the customer informed when all cart items disappear", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  dom.window.HTMLElement.prototype.scrollTo = function() {};
+  dom.window.scrollTo = function() {};
+  const { render, fireEvent, cleanup, waitFor } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const { ApiError } = await import("../src/lib/blobsClient");
+  try {
+    const ui = render(<StoreFront products={[defaults[0]]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations}
+      onCreateOrder={async () => { throw new ApiError("No longer available", 409); }}
+      onRefreshCatalog={async () => ({ products: [], iPhones: [], deliveryLocations: defaultDeliveryLocations })} onSwitchToOwner={() => {}} />);
+    fireEvent.click(ui.getByRole("button", { name: "View details" }));
+    fireEvent.click(ui.getByRole("button", { name: /Add .* to Cart/ }));
+    fireEvent.click(ui.getByRole("button", { name: "Bag (1)" }));
+    fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
+    fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "12345" } });
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    await waitFor(() => assert.match(ui.getByRole("alert").textContent || "", /updated/i));
+    assert.ok(ui.getByText("Cart is empty"));
+  } finally { cleanup(); dom.window.close(); }
+});
