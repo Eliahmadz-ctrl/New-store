@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { INSERT, EDIT, UPDATE_NOTIFICATIONS } from '../api/orders';
+import { swap } from '../scripts/apply-catalog-copy.mjs';
 
 const available = spawnSync('redis-server', ['--version']).status === 0 && spawnSync('redis-cli', ['--version']).status === 0;
 test('order scripts execute atomically against Redis, including retries and deleting the last order', { skip: !available && 'redis-server and redis-cli are required' }, async () => {
@@ -32,6 +33,13 @@ test('order scripts execute atomically against Redis, including retries and dele
     assert.equal(attempts.filter(result => result.stdout.trim() === '1').length, 1);
     assert.equal(attempts.filter(result => result.stdout.trim() === '0').length, 7);
     assert.equal(JSON.parse(cli('GET', 'orders')).length, 1);
+    cli('SET', 'products', '[{"id":"1","description":"old"}]');
+    cli('SET', 'iphones', '[]');
+    assert.equal(cli('EVAL', swap, '3', 'products', 'iphones', 'copy-marker', 'wrong', '[]', '[]', '[]'), '0');
+    assert.equal(JSON.parse(cli('GET', 'products'))[0].description, 'old');
+    assert.equal(cli('EVAL', swap, '3', 'products', 'iphones', 'copy-marker', '[{"id":"1","description":"old"}]', '[]', '[{"id":"1","description":"new"}]', '[]'), '1');
+    assert.equal(JSON.parse(cli('GET', 'products'))[0].description, 'new');
+    assert.equal(cli('EVAL', swap, '3', 'products', 'iphones', 'copy-marker', 'wrong', '[]', '[]', '[]'), '2');
   } finally {
     try { cli('SHUTDOWN', 'NOSAVE'); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
