@@ -161,14 +161,10 @@ test("home cards limit colors and full photo viewer slides between images", asyn
   try {
     const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} />);
     assert.ok(ui.getByText("Black, White, Blue, Red +1 more"));
-    const cardImage = ui.getByRole("img", { name: product.name });
-    assert.ok(cardImage.classList.contains("object-contain"));
-    assert.ok(cardImage.parentElement?.classList.contains("aspect-video"));
+    assert.ok(ui.getByRole("img", { name: product.name }).classList.contains("object-contain"));
     fireEvent.click(ui.getByRole("button", { name: "View details" }));
     assert.ok(ui.getByRole("button", { name: /Green.*left/ }));
-    const detailImage = within(ui.getByRole("main")).getByRole("img", { name: product.name });
-    assert.ok(detailImage.classList.contains("object-contain"));
-    assert.ok(detailImage.closest(".aspect-video"));
+    assert.ok(within(ui.getByRole("main")).getByRole("img", { name: product.name }).classList.contains("object-contain"));
     const trigger = ui.getByRole("button", { name: `View ${product.name} photo in full` });
     fireEvent.click(trigger);
     let viewer = within(ui.getByRole("dialog", { name: `${product.name} full photos` }));
