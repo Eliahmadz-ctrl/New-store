@@ -8,7 +8,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!sameOrigin(req)) return json(res, 403, { error: "Invalid origin" });
   if (!isOwner(req)) return json(res, 401, { error: "Owner authentication required" });
   const { key, value } = req.body || {};
-  if (typeof key !== "string" || !ALLOWED.has(key) || !validSharedData(key, value)) return json(res, 400, { error: "Invalid data" });
-  try { await kv.set(key, value); return json(res, 200, { ok: true }); }
-  catch { return json(res, 503, { error: "Shared storage unavailable" }); }
+  if (typeof key !== "string" || !ALLOWED.has(key)) return json(res, 400, { error: "Invalid data" });
+  try {
+    if (!validSharedData(key, value)) {
+      // Only consult storage when duplicate product variants are the sole
+      // validation issue; do not permit new duplicates or relax other checks.
+      if (key !== "products" || !validSharedData(key, value, value) || !validSharedData(key, value, await kv.get("products"))) {
+        return json(res, 400, { error: "Invalid data" });
+      }
+    }
+    await kv.set(key, value); return json(res, 200, { ok: true });
+  } catch { return json(res, 503, { error: "Shared storage unavailable" }); }
 }

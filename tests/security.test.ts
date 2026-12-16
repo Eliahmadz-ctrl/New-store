@@ -155,6 +155,22 @@ test("owner writes reject invalid documents, negative values and unsafe image UR
   res = response(); await save(req("POST", { key: "products", value: [product] }, cookie), res); assert.equal(res.code, 200);
 });
 
+test("legacy duplicate variant names do not block other product saves or allow new duplicates", async () => {
+  const cookie = newCookie().split(";")[0];
+  const oldProducts = values.products;
+  const legacy = { id: "durags", name: "Silk Durags", category: "Fashion", unitCost: 1, shipping: 0, unitPrice: 50, inStock: 4, variants: [{ color: "Khaki", stock: 2, image: "" }, { color: "Khaki", stock: 2, image: "" }] };
+  const other = { id: "hat", name: "Hat", category: "Fashion", unitCost: 1, shipping: 0, unitPrice: 20, inStock: 1, variants: [{ color: "Black", stock: 1, image: "" }] };
+  values.products = [legacy, other];
+  try {
+    let res = response(); await save(req("POST", { key: "products", value: [legacy, { ...other, unitPrice: 25 }] }, cookie), res); assert.equal(res.code, 200);
+    res = response(); await save(req("POST", { key: "products", value: [{ ...legacy, variants: [...legacy.variants, { color: " KHAKI ", stock: 1, image: "" }] }, other] }, cookie), res); assert.equal(res.code, 400);
+    res = response(); await save(req("POST", { key: "products", value: [legacy, { ...other, variants: [...other.variants, { color: "black", stock: 1, image: "" }] }] }, cookie), res); assert.equal(res.code, 400);
+    res = response(); await save(req("POST", { key: "products", value: [legacy, { ...legacy, id: "copy" }, other] }, cookie), res); assert.equal(res.code, 400);
+    res = response(); await save(req("POST", { key: "products", value: [legacy, { ...other, image: "javascript:alert(1)" }] }, cookie), res); assert.equal(res.code, 400);
+    assert.equal((values.products as any[])[1].unitPrice, 25);
+  } finally { values.products = oldProducts; }
+});
+
 test("public reads never disclose owner data even with an owner cookie", async () => {
   const cookie = newCookie().split(";")[0];
   let res = response(); await load({ ...req("GET", undefined, cookie), query: { view: "public" } }, res);

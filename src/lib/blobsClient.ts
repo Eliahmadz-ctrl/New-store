@@ -48,6 +48,14 @@ export function debouncedSave(key: string, value: unknown, onError: (message: st
   if (existing) window.clearTimeout(existing);
   timers.set(key, window.setTimeout(() => {
     timers.delete(key);
-    send(key, value).catch((err) => onError(`Could not save ${key}: ${err.message}. Sign in again and retry.`));
+    send(key, value).catch((err) => {
+      const detail = err instanceof Error ? err.message : "Connection error";
+      const advice = err instanceof ApiError && err.status === 401
+        ? "Your session expired. Export your changes before signing in again."
+        : err instanceof ApiError && err.status === 400
+          ? "Check the data and export your changes before reloading."
+          : "Check your connection and export your changes before reloading.";
+      onError(`Could not save ${key}: ${detail}. ${advice}`);
+    });
   }, 600));
 }

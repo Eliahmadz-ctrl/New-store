@@ -18,6 +18,7 @@ import GalleryEditor from "../components/GalleryEditor";
 import { cleanGallery, validGallery, galleryWithExamples } from "../lib/media";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
 import { uploadPhoto } from "../lib/photoUpload";
+import { variantNamesAllowed } from "../lib/variantNames";
 
 type OwnerTab = "overview" | "products" | "inventory" | "phones" | "orders" | "sales" | "roi" | "settings";
 type ProductDraft = Omit<Product, "id"> & { id?: string };
@@ -119,8 +120,8 @@ export default function OwnerDashboard({
     if (imageUploads || !productDraft?.name.trim()) return;
     if (!validGallery(productDraft.gallery)) { alert("Use a valid image or direct video URL in the gallery."); return; }
     if (!validGallery([{ type: "image", url: productDraft.image }, ...(productDraft.variants || []).map(v => ({ type: "image" as const, url: v.image }))])) { alert("Use valid image URLs for the product and colours."); return; }
-    const colors = (productDraft.variants || []).map(v => v.color.trim().toLowerCase()).filter(Boolean);
-    if (new Set(colors).size !== colors.length) { alert("Each variant must have a unique color."); return; }
+    const original = products.find(p => p.id === productDraft.id);
+    if (!variantNamesAllowed(productDraft.variants || [], original?.variants)) { alert("New variants must have a unique color. Rename duplicate colors before adding more."); return; }
     if ([productDraft.unitCost, productDraft.shipping, productDraft.unitPrice].some(n => !Number.isFinite(Number(n)) || Number(n) < 0)) { alert("Prices and costs must be non-negative."); return; }
     const cleaned: Product = {
       id: productDraft.id ?? safeId("product"), name: productDraft.name.trim(),
@@ -136,7 +137,10 @@ export default function OwnerDashboard({
     setProductDraft(null); notify("Product saved");
   }
 
-  function duplicateProduct(p: Product) { setProducts((c) => [{ ...p, id: safeId("product"), name: `${p.name} Copy`, variants: p.variants.map(v => ({ ...v })), gallery: p.gallery?.map(item => ({ ...item })), badge: undefined }, ...c]); notify("Product duplicated"); }
+  function duplicateProduct(p: Product) {
+    if (!variantNamesAllowed(p.variants)) { alert("Rename duplicate colors on this product before duplicating it."); return; }
+    setProducts((c) => [{ ...p, id: safeId("product"), name: `${p.name} Copy`, variants: p.variants.map(v => ({ ...v })), gallery: p.gallery?.map(item => ({ ...item })), badge: undefined }, ...c]); notify("Product duplicated");
+  }
   function deleteProduct(id: string) { if (!confirm("Delete this product?")) return; setProducts((c) => c.filter((p) => p.id !== id)); notify("Product deleted"); }
 
   function adjustVariantStock(productId: string, color: string, amount: number) {
