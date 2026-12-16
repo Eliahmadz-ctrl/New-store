@@ -161,8 +161,10 @@ test("home cards limit colors and full photo viewer slides between images", asyn
   try {
     const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} />);
     assert.ok(ui.getByText("Black, White, Blue, Red +1 more"));
+    assert.ok(ui.getByRole("img", { name: product.name }).classList.contains("object-contain"));
     fireEvent.click(ui.getByRole("button", { name: "View details" }));
     assert.ok(ui.getByRole("button", { name: /Green.*left/ }));
+    assert.ok(within(ui.getByRole("main")).getByRole("img", { name: product.name }).classList.contains("object-contain"));
     const trigger = ui.getByRole("button", { name: `View ${product.name} photo in full` });
     fireEvent.click(trigger);
     let viewer = within(ui.getByRole("dialog", { name: `${product.name} full photos` }));
@@ -170,6 +172,7 @@ test("home cards limit colors and full photo viewer slides between images", asyn
     assert.ok(viewer.getByText("1 / 2"));
     assert.equal(viewer.getAllByRole("img").length, 2);
     assert.equal(viewer.getAllByRole("img")[1].getAttribute("src"), "https://example.com/second.jpg");
+    assert.ok(viewer.getAllByRole("img").every(img => img.classList.contains("object-contain")));
     assert.equal(document.body.style.overflow, "hidden");
     const slides = viewer.getByLabelText("Full photo slides");
     Object.defineProperty(slides, "clientWidth", { value: 300 });
@@ -189,5 +192,26 @@ test("home cards limit colors and full photo viewer slides between images", asyn
     assert.ok(viewer.getByText("2 / 2"));
     fireEvent.click(viewer.getByRole("button", { name: "Close full photos" }));
     assert.equal(ui.queryByRole("dialog"), null);
+  } finally { cleanup(); dom.window.close(); }
+});
+
+
+test("a product with one photo does not create a cropped duplicate", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  dom.window.HTMLElement.prototype.scrollTo = function() {};
+  dom.window.scrollTo = function() {};
+  const { render, fireEvent, cleanup, within } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const product: Product = { ...defaults[0], galleryCustomized: true, gallery: [] };
+  try {
+    const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} />);
+    fireEvent.click(ui.getByRole("button", { name: "View details" }));
+    assert.equal(ui.queryByRole("button", { name: "View media 2" }), null);
+    fireEvent.click(ui.getByRole("button", { name: `View ${product.name} photo in full` }));
+    const viewer = within(ui.getByRole("dialog"));
+    assert.equal(viewer.getAllByRole("img").length, 1);
+    assert.equal(viewer.queryByRole("button", { name: "Next full photo" }), null);
   } finally { cleanup(); dom.window.close(); }
 });

@@ -65,11 +65,11 @@ function swatchFor(name: string): string | undefined {
   return colors[name.trim().toLowerCase()];
 }
 
-function ProductPhoto({ src, alt, closeup = false }: { src: string; alt: string; closeup?: boolean }) {
+function ProductPhoto({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [src]);
   if (!src || failed) return <span className="flex h-full w-full items-center justify-center bg-[#eeeae5] p-4 text-center text-xs text-gray-500">Image unavailable</span>;
-  return <img src={src} alt={alt} onError={() => setFailed(true)} className={`h-full w-full object-cover ${closeup ? "scale-150" : ""}`} />;
+  return <img src={src} alt={alt} onError={() => setFailed(true)} className="h-full w-full object-contain" />;
 }
 
 export default function StoreFront({
@@ -286,7 +286,7 @@ export default function StoreFront({
     setMediaIndex(index);
   }
   const gallery = selectedProduct ? galleryWithExamples(selectedProduct.gallery, selectedProduct.galleryCustomized, selectedProduct.category) : [];
-  const displayGallery = gallery.length ? gallery : (selectedProduct ? [{ type: "image" as const, url: selectedProduct.image, closeup: true }] : []);
+  const displayGallery = gallery;
   const selectedVariants = selectedProduct ? getVariants(selectedProduct) : [];
   const selectedVariant = selectedVariants.find((v) => v.color === selectedColor);
   const modalImage = selectedProduct
@@ -393,7 +393,7 @@ export default function StoreFront({
             return (
               <div key={product.id} className="group bg-white rounded-2xl sm:rounded-3xl overflow-hidden border border-gray-100 hover:shadow-xl hover:shadow-black/5 transition-all duration-300 cursor-pointer" onClick={() => openProduct(product)}>
                 <div className="relative aspect-square overflow-hidden bg-gray-100">
-                  <img src={product.image} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                  <ProductPhoto src={product.image} alt={product.name} />
                   {product.badge && <span className="absolute top-3 left-3 px-3 py-1 text-white text-[10px] sm:text-xs font-bold uppercase tracking-wider rounded-full" style={{ backgroundColor: accent }}>{product.badge}</span>}
                   <span className="absolute bottom-3 right-3 px-2 py-1 bg-white/90 backdrop-blur rounded-full text-[10px] font-bold text-gray-600">{stock} in stock</span>
                 </div>
@@ -492,8 +492,8 @@ export default function StoreFront({
               if (el.clientWidth) setLightboxIndex(Math.max(0, Math.min(lightboxPhotos.length - 1, Math.round(el.scrollLeft / el.clientWidth))));
             }} className="flex h-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-hide">
               {lightboxPhotos.map(({ media, mediaIndex }, index) => (
-                <figure key={mediaIndex} className="m-0 flex h-full w-full flex-shrink-0 snap-start flex-col items-center justify-center px-12 pb-12 sm:px-20">
-                  <img draggable={false} src={"closeup" in media ? modalImage : media.url} alt={"example" in media && media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} full photo ${index + 1}`} className="min-h-0 max-h-full max-w-full object-contain" />
+                <figure key={mediaIndex} className="m-0 flex h-full w-full flex-shrink-0 snap-start flex-col items-center justify-center px-2 pb-12">
+                  <img draggable={false} src={media.url} alt={"example" in media && media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} full photo ${index + 1}`} className="min-h-0 w-full flex-1 object-contain" />
                   {"example" in media && media.example && <figcaption className="mt-3 text-center text-sm text-white/80">Illustrative example · not the actual item</figcaption>}
                 </figure>
               ))}
@@ -524,7 +524,7 @@ export default function StoreFront({
                     <button type="button" aria-label={`View ${selectedProduct.name} photo in full`} onClick={(e) => openLightbox(0, e.currentTarget)} className="snap-start w-full flex-shrink-0 h-full cursor-zoom-in"><ProductPhoto src={modalImage} alt={selectedProduct.name} /></button>
                     {displayGallery.map((media, idx) => (
                       <div key={idx} className="relative snap-start w-full flex-shrink-0 h-full overflow-hidden">
-                        {media.type === "video" ? <video src={media.url} controls playsInline preload="metadata" aria-label={`${selectedProduct.name} video`} className="w-full h-full object-contain bg-[#eeeae5]" /> : <button type="button" aria-label={`View photo ${idx + 2} in full`} onClick={(e) => openLightbox(idx + 1, e.currentTarget)} className="h-full w-full cursor-zoom-in"><ProductPhoto src={"closeup" in media ? modalImage : media.url} alt={"closeup" in media ? `${selectedProduct.name} close-up of main photo` : media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} photo ${idx + 2}`} closeup={"closeup" in media} /></button>}
+                        {media.type === "video" ? <video src={media.url} controls playsInline preload="metadata" aria-label={`${selectedProduct.name} video`} className="w-full h-full object-contain bg-[#eeeae5]" /> : <button type="button" aria-label={`View photo ${idx + 2} in full`} onClick={(e) => openLightbox(idx + 1, e.currentTarget)} className="h-full w-full cursor-zoom-in"><ProductPhoto src={media.url} alt={media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} photo ${idx + 2}`} /></button>}
                         {"example" in media && media.example && <span className="absolute bottom-3 left-3 max-w-[70%] rounded-full bg-white/95 px-3 py-2 text-[10px] font-semibold text-gray-700 sm:text-xs">Illustrative example · not the actual item</span>}
                       </div>
                     ))}
@@ -538,12 +538,11 @@ export default function StoreFront({
                 <div className="mt-3 flex gap-3 overflow-x-auto pb-2" aria-label="Product media">
                   {[{ type: "image" as const, url: modalImage }, ...displayGallery].map((media, index) => (
                     <button key={index} type="button" aria-label={`View media ${index + 1}`} aria-pressed={mediaIndex === index} onClick={() => goToMedia(index)} className={`relative h-20 w-20 flex-shrink-0 overflow-hidden rounded-2xl border-2 transition hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] ${mediaIndex === index ? "border-[#1a1a1a] shadow-md" : "border-transparent opacity-75 hover:opacity-100"}`}>
-                      {media.type === "video" ? <span className="flex h-full w-full items-center justify-center bg-[#e8e2da] text-2xl">▶</span> : <ProductPhoto src={"closeup" in media ? modalImage : media.url} alt="" closeup={"closeup" in media} />}
+                      {media.type === "video" ? <span className="flex h-full w-full items-center justify-center bg-[#e8e2da] text-2xl">▶</span> : <ProductPhoto src={media.url} alt="" />}
                       {"example" in media && media.example && <span className="absolute bottom-0 left-0 right-0 bg-white/95 text-[9px] font-bold text-gray-700">Example</span>}
                     </button>
                   ))}
                 </div>
-                {!gallery.length && <p className="mt-1 text-xs text-gray-500">The second view is a close-up of the main photo.</p>}
               </div>
 
               <div className="min-w-0 rounded-[1.75rem] border border-white bg-white p-6 shadow-[0_14px_55px_rgba(76,53,27,0.06)] sm:rounded-[2.25rem] sm:p-9">
@@ -559,7 +558,7 @@ export default function StoreFront({
                     const inCart = cart.find((i) => i.product.id === selectedProduct.id && i.color === variant.color)?.qty ?? 0;
                     const swatch = swatchFor(variant.color);
                     return <button key={variant.color} type="button" onClick={() => setSelectedColor(variant.color)} aria-pressed={active} className={`flex min-h-14 items-center justify-between gap-2 rounded-2xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] ${active ? "border-[#b08d57] bg-[#faf5ed] shadow-sm" : "border-[#eeeae4] bg-white hover:border-[#d8c6ad]"}`}>
-                      <span className="flex min-w-0 items-center gap-2.5 text-sm font-bold">{variant.image ? <img src={variant.image} alt="" className="h-9 w-9 rounded-xl object-cover" /> : swatch ? <span aria-hidden="true" className="h-5 w-5 flex-shrink-0 rounded-full border border-black/10 shadow-sm" style={{ backgroundColor: swatch }} /> : <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-[#c9b499]" />}{variant.color}</span>
+                      <span className="flex min-w-0 items-center gap-2.5 text-sm font-bold">{variant.image ? <img src={variant.image} alt="" className="h-9 w-9 rounded-xl bg-[#eeeae5] object-contain" /> : swatch ? <span aria-hidden="true" className="h-5 w-5 flex-shrink-0 rounded-full border border-black/10 shadow-sm" style={{ backgroundColor: swatch }} /> : <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-[#c9b499]" />}{variant.color}</span>
                       <span className={`shrink-0 text-[11px] font-semibold ${variant.stock > 0 ? "text-green-700" : "text-red-600"}`}>{variant.stock} left{inCart ? ` · ${inCart} in bag` : ""}</span>
                     </button>;
                   })}</div>
@@ -569,7 +568,7 @@ export default function StoreFront({
                 <div className="mt-6 flex gap-4 border-t border-[#f0ece6] pt-6 text-sm text-gray-600"><span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f5ede2] text-lg" style={{ color: accent }}>↗</span><div><h2 className="font-bold text-[#3a332c]">Ordering &amp; delivery</h2><p className="mt-1 leading-relaxed text-[#807970]">Choose your delivery location at checkout to see the applicable fee. Questions? <a className="font-semibold underline underline-offset-2" style={{ color: accent }} href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noreferrer">Contact us on WhatsApp</a>.</p></div></div>
               </div>
             </div>
-            {storefrontProducts.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category).length > 0 && <section className="mt-16 border-t border-[#e7ded2] pt-10 sm:mt-24"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.25em]" style={{ color: accent }}>The collection</p><h2 className="mt-2 font-serif text-3xl text-[#24201c] sm:text-4xl">You may also like</h2></div><p className="text-sm text-[#92877b]">Explore more from {selectedProduct.category} →</p></div><div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6">{storefrontProducts.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category).slice(0, 3).map(p => <button key={p.id} onClick={() => openProduct(p)} className="group overflow-hidden rounded-[1.5rem] border border-[#eeeae4] bg-white text-left transition hover:-translate-y-1 hover:shadow-xl hover:shadow-[#5c4a38]/10"><div className="aspect-square overflow-hidden bg-gray-100"><div className="h-full transition duration-500 group-hover:scale-105"><ProductPhoto src={p.image} alt={p.name} /></div></div><div className="p-4 sm:p-5"><p className="text-[10px] font-semibold uppercase tracking-wider text-[#aa9780]">{p.category}</p><p className="mt-1 font-semibold">{p.name}</p><p className="mt-2 text-sm font-bold">{K(p.unitPrice)}</p></div></button>)}</div></section>}
+            {storefrontProducts.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category).length > 0 && <section className="mt-16 border-t border-[#e7ded2] pt-10 sm:mt-24"><div className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-[10px] font-bold uppercase tracking-[0.25em]" style={{ color: accent }}>The collection</p><h2 className="mt-2 font-serif text-3xl text-[#24201c] sm:text-4xl">You may also like</h2></div><p className="text-sm text-[#92877b]">Explore more from {selectedProduct.category} →</p></div><div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6">{storefrontProducts.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category).slice(0, 3).map(p => <button key={p.id} onClick={() => openProduct(p)} className="group overflow-hidden rounded-[1.5rem] border border-[#eeeae4] bg-white text-left transition hover:-translate-y-1 hover:shadow-xl hover:shadow-[#5c4a38]/10"><div className="aspect-square overflow-hidden bg-gray-100"><div className="h-full"><ProductPhoto src={p.image} alt={p.name} /></div></div><div className="p-4 sm:p-5"><p className="text-[10px] font-semibold uppercase tracking-wider text-[#aa9780]">{p.category}</p><p className="mt-1 font-semibold">{p.name}</p><p className="mt-2 text-sm font-bold">{K(p.unitPrice)}</p></div></button>)}</div></section>}
           </div>
         </main>
       )}
@@ -594,7 +593,7 @@ export default function StoreFront({
                   <div className="space-y-3">
                     {cart.map((item) => (
                       <div key={`${item.product.id}-${item.color}`} className="flex gap-3 p-3 bg-gray-50 rounded-2xl">
-                        <img src={variantImage(item.product, item.color)} alt="" className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover shrink-0" />
+                        <img src={variantImage(item.product, item.color)} alt="" className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#eeeae5] object-contain shrink-0" />
                         <div className="flex-1 min-w-0">
                           <p className="font-semibold text-sm truncate">{item.product.name}</p>
                           <p className="text-sm text-gray-500">{K(item.product.unitPrice)} | {item.color}</p>
