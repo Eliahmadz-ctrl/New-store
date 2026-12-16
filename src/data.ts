@@ -1,3 +1,5 @@
+export const LEGACY_IPHONE_PRODUCT_ID = "iphone-7-99-product";
+
 export type MediaItem = {
   type: "image" | "video";
   url: string;
@@ -35,12 +37,21 @@ export type IPhoneModel = {
   zmwPrice: number;
   shipping: number;
   total: number;
+  variants?: ColorVariant[];
   image?: string;
   description?: string;
   details?: string;
   gallery?: MediaItem[];
   galleryCustomized?: boolean;
 };
+
+// Legacy phone records had fixed colours; preserve those until the owner edits them.
+export function phoneVariants(phone: Pick<IPhoneModel, "variants">): ColorVariant[] {
+  return phone.variants ?? [
+    { color: "Black", stock: 3, image: "" }, { color: "White", stock: 3, image: "" },
+    { color: "Silver", stock: 2, image: "" }, { color: "Gold", stock: 2, image: "" },
+  ];
+}
 
 export type BusinessSettings = {
   businessName: string;
@@ -170,8 +181,8 @@ export const products: Product[] = [
     id: "mea-culpa",
     name: "Mea Culpa Tee",
     category: "Fashion",
-    unitCost: 11,
-    shipping: 300,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 55,
     image: "https://images.pexels.com/photos/32638462/pexels-photo-32638462.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=600&w=600",
     inStock: 32,
@@ -183,8 +194,8 @@ export const products: Product[] = [
     id: "perfumes",
     name: "Luxury Perfumes",
     category: "Beauty",
-    unitCost: 3.3,
-    shipping: 1600,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 90,
     image: "https://images.pexels.com/photos/35930230/pexels-photo-35930230.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 78,
@@ -196,8 +207,8 @@ export const products: Product[] = [
     id: "durags",
     name: "Silk Durags",
     category: "Accessories",
-    unitCost: 2.56,
-    shipping: 400,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 30,
     image: "https://images.pexels.com/photos/3905312/pexels-photo-3905312.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 120,
@@ -208,8 +219,8 @@ export const products: Product[] = [
     id: "bonnets",
     name: "Satin Bonnets",
     category: "Accessories",
-    unitCost: 1.8,
-    shipping: 300,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 45,
     image: "https://images.pexels.com/photos/5379139/pexels-photo-5379139.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 85,
@@ -220,8 +231,8 @@ export const products: Product[] = [
     id: "airpod-case-1",
     name: "AirPod Case Type 1",
     category: "Electronics",
-    unitCost: 6.7,
-    shipping: 100,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 30,
     image: "https://images.pexels.com/photos/3394653/pexels-photo-3394653.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 150,
@@ -232,8 +243,8 @@ export const products: Product[] = [
     id: "airpod-case-2",
     name: "AirPod Case Type 2",
     category: "Electronics",
-    unitCost: 6.7,
-    shipping: 114,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 30,
     image: "https://images.pexels.com/photos/3394650/pexels-photo-3394650.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 100,
@@ -244,8 +255,8 @@ export const products: Product[] = [
     id: "phone-stand",
     name: "Phone Stand",
     category: "Electronics",
-    unitCost: 7.5,
-    shipping: 665,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 75,
     image: "https://images.pexels.com/photos/8833423/pexels-photo-8833423.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 45,
@@ -257,8 +268,8 @@ export const products: Product[] = [
     id: "phone-stand-2",
     name: "Phone Stand Pro",
     category: "Electronics",
-    unitCost: 7,
-    shipping: 665,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 55,
     image: "https://images.pexels.com/photos/5552789/pexels-photo-5552789.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 65,
@@ -269,8 +280,8 @@ export const products: Product[] = [
     id: "earmuffs",
     name: "Winter Earmuffs",
     category: "Accessories",
-    unitCost: 4,
-    shipping: 475,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 30,
     image: "https://images.pexels.com/photos/3756945/pexels-photo-3756945.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 88,
@@ -281,8 +292,8 @@ export const products: Product[] = [
     id: "socks",
     name: "Designer Socks",
     category: "Fashion",
-    unitCost: 2.5,
-    shipping: 237.5,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 15,
     image: "https://images.pexels.com/photos/10557895/pexels-photo-10557895.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 250,
@@ -293,8 +304,8 @@ export const products: Product[] = [
     id: "dr-martens",
     name: "Dr Martens Boots",
     category: "Footwear",
-    unitCost: 80,
-    shipping: 3600,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 1200,
     image: "https://images.pexels.com/photos/27256456/pexels-photo-27256456.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 15,
@@ -306,8 +317,8 @@ export const products: Product[] = [
     id: "daras",
     name: "Dara Sneakers",
     category: "Footwear",
-    unitCost: 16.5,
-    shipping: 300,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 250,
     image: "https://images.pexels.com/photos/19869759/pexels-photo-19869759.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 24,
@@ -318,8 +329,8 @@ export const products: Product[] = [
     id: "jersey",
     name: "Sports Jersey",
     category: "Fashion",
-    unitCost: 18,
-    shipping: 200,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 250,
     image: "https://images.pexels.com/photos/15986812/pexels-photo-15986812.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 18,
@@ -330,8 +341,8 @@ export const products: Product[] = [
     id: "shorts",
     name: "Athletic Shorts",
     category: "Fashion",
-    unitCost: 6.5,
-    shipping: 200,
+    unitCost: 0,
+    shipping: 0,
     unitPrice: 100,
     image: "https://images.pexels.com/photos/17872898/pexels-photo-17872898.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
     inStock: 42,
@@ -341,18 +352,18 @@ export const products: Product[] = [
 ];
 
 export const iPhones: IPhoneModel[] = [
-  { id: "ip7-99", name: "iPhone 7", condition: "99%", yuanPrice: 1029, zmwPrice: 3601.5, shipping: 220, total: 3821.5 },
-  { id: "ip7p-99", name: "iPhone 7 Pro", condition: "99%", yuanPrice: 1469, zmwPrice: 4921.15, shipping: 220, total: 5141.15 },
-  { id: "ip8-99", name: "iPhone 8", condition: "99%", yuanPrice: 1519, zmwPrice: 5316.5, shipping: 220, total: 5536.5 },
-  { id: "ip8p-99", name: "iPhone 8 Pro", condition: "99%", yuanPrice: 2059, zmwPrice: 6897.65, shipping: 220, total: 7117.65 },
-  { id: "ip9-99", name: "iPhone 9", condition: "99%", yuanPrice: 2379, zmwPrice: 8326.5, shipping: 220, total: 8546.5 },
-  { id: "ip9p-99", name: "iPhone 9 Pro", condition: "99%", yuanPrice: 2949, zmwPrice: 9879.15, shipping: 220, total: 10099.15 },
-  { id: "ip7-new", name: "iPhone 7", condition: "NEW", yuanPrice: 1259, zmwPrice: 4217.65, shipping: 220, total: 4437.65 },
-  { id: "ip7p-new", name: "iPhone 7 Pro", condition: "NEW", yuanPrice: 1779, zmwPrice: 5959.65, shipping: 220, total: 6179.65 },
-  { id: "ip8-new", name: "iPhone 8", condition: "NEW", yuanPrice: 1778, zmwPrice: 5956.3, shipping: 220, total: 6176.3 },
-  { id: "ip8p-new", name: "iPhone 8 Pro", condition: "NEW", yuanPrice: 2300, zmwPrice: 7705, shipping: 220, total: 7925 },
-  { id: "ip9-new", name: "iPhone 9", condition: "NEW", yuanPrice: 2629, zmwPrice: 8807.15, shipping: 220, total: 9027.15 },
-  { id: "ip9p-new", name: "iPhone 9 Pro", condition: "NEW", yuanPrice: 3269, zmwPrice: 10951.15, shipping: 220, total: 11171.15 },
+  { id: "ip7-99", name: "iPhone 7", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 3821.5 },
+  { id: "ip7p-99", name: "iPhone 7 Pro", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 5141.15 },
+  { id: "ip8-99", name: "iPhone 8", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 5536.5 },
+  { id: "ip8p-99", name: "iPhone 8 Pro", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 7117.65 },
+  { id: "ip9-99", name: "iPhone 9", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 8546.5 },
+  { id: "ip9p-99", name: "iPhone 9 Pro", condition: "99%", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 10099.15 },
+  { id: "ip7-new", name: "iPhone 7", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 4437.65 },
+  { id: "ip7p-new", name: "iPhone 7 Pro", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 6179.65 },
+  { id: "ip8-new", name: "iPhone 8", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 6176.3 },
+  { id: "ip8p-new", name: "iPhone 8 Pro", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 7925 },
+  { id: "ip9-new", name: "iPhone 9", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 9027.15 },
+  { id: "ip9p-new", name: "iPhone 9 Pro", condition: "NEW", yuanPrice: 0, zmwPrice: 0, shipping: 0, total: 11171.15 },
 ];
 
 export const categories = ["All", "Fashion", "Accessories", "Electronics", "Footwear", "Beauty", "Phones"];

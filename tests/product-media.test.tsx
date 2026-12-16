@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import React, { useState } from "react";
+import { useState } from "react";
 import { cleanGallery, validGallery, galleryWithExamples } from "../src/lib/media";
 import { products as defaults, iPhones as defaultPhones, settings, defaultDeliveryLocations, type Product, type IPhoneModel } from "../src/data";
 
@@ -32,7 +32,7 @@ test("owner can save product and phone galleries and shoppers can open them", as
     const [products, setProducts] = useState([defaults[0]]);
     const [phones, setPhones] = useState([defaultPhones[0]]);
     savedProduct = products[0]; savedPhone = phones[0];
-    return <OwnerDashboard products={products} setProducts={setProducts} iPhones={phones} setIPhones={setPhones} settings={settings} setSettings={() => {}} sales={[]} setSales={() => {}} orders={[]} setOrders={() => {}} deliveryLocations={defaultDeliveryLocations} setDeliveryLocations={() => {}} onResetData={() => {}} onSwitchToStore={() => {}} />;
+    return <OwnerDashboard products={products} setProducts={setProducts} iPhones={phones} setIPhones={setPhones} settings={settings} setSettings={() => {}} sales={[]} setSales={() => {}} orders={[]} onUpdateOrder={async () => {}} deliveryLocations={defaultDeliveryLocations} setDeliveryLocations={() => {}} onResetData={() => {}} onSwitchToStore={() => {}} />;
   }
   try {
     const ui = render(<App />);
@@ -98,7 +98,7 @@ test("owner can save product and phone galleries and shoppers can open them", as
     fireEvent.click(page.getByRole("button", { name: "View media 2" }));
     assert.equal(page.getByRole("button", { name: "View media 2" }).getAttribute("aria-pressed"), "true");
     dom.window.history.pushState(null, "", "#shop");
-    fireEvent(dom.window, new dom.window.PopStateEvent("popstate"));
+    fireEvent(dom.window as unknown as Window, new dom.window.PopStateEvent("popstate"));
     assert.equal(starter.queryByRole("main"), null);
   } finally { cleanup(); dom.window.close(); }
 });
@@ -125,7 +125,7 @@ test("owner can upload a large gallery photo and cannot save before upload compl
   function App() {
     const [products, setProducts] = useState([defaults[0]]);
     saved = products[0];
-    return <OwnerDashboard products={products} setProducts={setProducts} iPhones={[]} setIPhones={() => {}} settings={settings} setSettings={() => {}} sales={[]} setSales={() => {}} orders={[]} setOrders={() => {}} deliveryLocations={defaultDeliveryLocations} setDeliveryLocations={() => {}} onResetData={() => {}} onSwitchToStore={() => {}} />;
+    return <OwnerDashboard products={products} setProducts={setProducts} iPhones={[]} setIPhones={() => {}} settings={settings} setSettings={() => {}} sales={[]} setSales={() => {}} orders={[]} onUpdateOrder={async () => {}} deliveryLocations={defaultDeliveryLocations} setDeliveryLocations={() => {}} onResetData={() => {}} onSwitchToStore={() => {}} />;
   }
   try {
     const ui = render(<App />);
@@ -270,7 +270,7 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     assert.equal(orders.length, 1);
     assert.equal(refreshes, 1);
     assert.equal((ui.getByPlaceholderText("Full Name") as HTMLInputElement).value, "Jane");
-    assert.match(ui.getByText(/K65 \| Black/).textContent || "", /K65/);
+    assert.match(ui.getByText(/K65\.00 \| Black/).textContent || "", /K65/);
     fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
     await waitFor(() => assert.ok(ui.getByText(/Order sent!/)));
     assert.equal(orders.length, 2);

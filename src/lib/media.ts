@@ -9,7 +9,7 @@ export function validGallery(gallery?: MediaItem[]): boolean {
     if (/^https?:\/\//i.test(item.url)) {
       try { const url = new URL(item.url); return !!url.hostname && !url.username && !url.password; } catch { return false; }
     }
-    return item.type === "image" ? /^data:image\/[a-z0-9.+-]+;base64,/i.test(item.url) : /^data:video\/[a-z0-9.+-]+;base64,/i.test(item.url);
+    return item.type === "image" ? /^data:image\/(jpeg|png|webp|gif);base64,/i.test(item.url) : /^data:video\/[a-z0-9.+-]+;base64,/i.test(item.url);
   });
 }
 

@@ -3,7 +3,6 @@ import { fileURLToPath } from "url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { viteSingleFile } from "vite-plugin-singlefile";
 import { publicSnapshot } from "./src/lib/storefrontSnapshot.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -22,7 +21,7 @@ function storefrontSnapshot() {
       const response = await fetch("https://new-store-omega.vercel.app/api/load-data", { signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`Could not capture public storefront snapshot (${response.status})`);
       const data = publicSnapshot(await response.json());
-      // Base64 keeps product text from becoming executable markup in the inlined bundle.
+      // Base64 keeps product text from becoming executable JavaScript in the snapshot module.
       const encoded = Buffer.from(JSON.stringify(data), "utf8").toString("base64");
       return `export default JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("${encoded}"), c => c.charCodeAt(0))))`;
     },
@@ -32,7 +31,7 @@ function storefrontSnapshot() {
 // https://vite.dev/config/
 export default defineConfig({
   server: { allowedHosts: [".e2b.app"] },
-  plugins: [storefrontSnapshot(), react(), tailwindcss(), viteSingleFile()],
+  plugins: [storefrontSnapshot(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),

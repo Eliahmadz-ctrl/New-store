@@ -1,6 +1,7 @@
+import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { clearCookie, configured, isOwner, json, newCookie, passwordMatches, rateLimit, sameOrigin } from "./_lib/security.js";
 
-export default async function handler(req: any, res: any) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "GET") return json(res, 200, { authenticated: isOwner(req) });
   if (req.method !== "POST" && req.method !== "DELETE") return json(res, 405, { error: "Method not allowed" });
   if (!sameOrigin(req)) return json(res, 403, { error: "Invalid origin" });

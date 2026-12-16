@@ -35,14 +35,19 @@ export async function preparePhoto(file: File): Promise<string> {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("This browser cannot resize photos. Try another browser.");
-  const format = file.type === "image/jpeg" ? "image/jpeg" : "image/webp";
+  let format = file.type === "image/jpeg" ? "image/jpeg" : "image/webp";
   for (let sizeStep = 0; sizeStep < 5; sizeStep++) {
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale * Math.pow(0.8, sizeStep)));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale * Math.pow(0.8, sizeStep)));
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     for (const quality of [0.86, 0.74, 0.62]) {
-      // If WebP is unsupported browsers fall back to PNG, preserving transparency.
-      const result = canvas.toDataURL(format, quality);
+      let result = canvas.toDataURL(format, quality);
+      // Unsupported WebP typically returns a lossless PNG, ignoring quality.
+      // Retry as JPEG so large photos can actually be compressed.
+      if (format === "image/webp" && !result.startsWith("data:image/webp;")) {
+        format = "image/jpeg";
+        result = canvas.toDataURL(format, quality);
+      }
       const base64 = result.split(",")[1] || "";
       if (/^data:image\/(jpeg|png|webp);base64,/.test(result) && Math.floor(base64.length * 3 / 4) <= MAX_STORED_BYTES) return result;
     }

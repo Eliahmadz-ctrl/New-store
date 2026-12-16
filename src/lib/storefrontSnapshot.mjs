@@ -17,7 +17,7 @@ export function publicSnapshot(value) {
     }),
     iphones: data.iphones.map(value => {
       const phone = object(value);
-      return { ...pick(phone, ['id', 'name', 'condition', 'total', 'image', 'description', 'details', 'galleryCustomized']), yuanPrice: 0, zmwPrice: 0, shipping: 0, gallery: media(phone.gallery) };
+      return { ...pick(phone, ['id', 'name', 'condition', 'total', 'image', 'description', 'details', 'galleryCustomized']), yuanPrice: 0, zmwPrice: 0, shipping: 0, gallery: media(phone.gallery), variants: Array.isArray(phone.variants) ? phone.variants.map(value => pick(object(value), ['color', 'stock', 'image'])) : undefined };
     }),
     settings: pick(object(data.settings), ['businessName', 'tagline', 'heroTitle', 'heroSubtitle', 'location', 'phone', 'email', 'whatsapp', 'instagram', 'facebook', 'heroImage', 'aboutImage', 'accentColor', 'currency']),
     deliveryLocations: data.deliveryLocations.map(value => pick(object(value), ['id', 'name', 'fee', 'province'])),

@@ -6,6 +6,8 @@ import {
   type Product,
   type DeliveryLocation,
   getVariants,
+  phoneVariants,
+  LEGACY_IPHONE_PRODUCT_ID,
   totalStock,
   variantImage,
   variantStock,
@@ -15,7 +17,7 @@ import { ApiError } from "../lib/blobsClient";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
 
 function K(n: number) {
-  return `K${n.toLocaleString("en-ZM", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  return `K${n.toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 type CartItem = { product: Product; qty: number; color: string };
@@ -42,18 +44,13 @@ function phoneProductFromIPhone(phone: IPhoneModel): Product {
     shipping: phone.shipping,
     unitPrice: phone.total,
     image: phone.image || "https://images.pexels.com/photos/788946/pexels-photo-788946.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=600&w=600",
-    inStock: 10,
+    inStock: phoneVariants(phone).reduce((sum, variant) => sum + variant.stock, 0),
     description: phone.description || `${phone.name} in ${phone.condition} condition.`,
     details: phone.details ?? starterPhoneDetails(phone),
     gallery: phone.gallery,
     galleryCustomized: phone.galleryCustomized,
     badge: phone.condition,
-    variants: [
-      { color: "Black", stock: 3, image: "" },
-      { color: "White", stock: 3, image: "" },
-      { color: "Silver", stock: 2, image: "" },
-      { color: "Gold", stock: 2, image: "" },
-    ],
+    variants: phoneVariants(phone),
   };
 }
 
@@ -88,7 +85,7 @@ export default function StoreFront({
   iPhones: IPhoneModel[];
   settings: BusinessSettings;
   deliveryLocations: DeliveryLocation[];
-  onCreateOrder: (order: CustomerOrder) => Promise<void>;
+  onCreateOrder: (order: CustomerOrder & { idempotencyKey?: string }) => Promise<void>;
   onSwitchToOwner: () => void;
   orderingAvailable?: boolean;
   loadingShared?: boolean;
@@ -98,6 +95,23 @@ export default function StoreFront({
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const cartDialogRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!cartOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cartDialogRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setCartOpen(false); return; }
+      if (event.key !== "Tab") return;
+      const elements = Array.from(cartDialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]') ?? []);
+      if (!elements.length) { event.preventDefault(); return; }
+      const first = elements[0], last = elements[elements.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === cartDialogRef.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); previous?.focus(); };
+  }, [cartOpen]);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedColor, setSelectedColor] = useState("Default");
@@ -129,12 +143,15 @@ export default function StoreFront({
   const [orderSuccess, setOrderSuccess] = useState("");
   const [orderError, setOrderError] = useState("");
   const [orderPending, setOrderPending] = useState(false);
+  const retryKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const [deliveryLocationId, setDeliveryLocationId] = useState("pickup-kitwe");
   const shopRef = useRef<HTMLElement>(null);
-  const [ownerClicks, setOwnerClicks] = useState(0);
+  const ownerClicks = useRef(0);
+  const ownerClickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(ownerClickTimer.current), []);
 
   const storefrontProducts = useMemo(() => {
-    const editableProducts = products.filter((p) => p.id !== "iphone-7-99-product");
+    const editableProducts = products.filter((p) => p.id !== LEGACY_IPHONE_PRODUCT_ID);
     return [...editableProducts, ...iPhones.map(phoneProductFromIPhone)];
   }, [iPhones, products]);
 
@@ -198,7 +215,7 @@ export default function StoreFront({
   const checkoutUrl = `https://wa.me/${cleanWhatsapp}?text=${buildOrderMessage()}`;
   const emailSubject = encodeURIComponent(`New order from ${customerName.trim() || "Website customer"} — ${settings.businessName}`);
   const emailUrl = `mailto:${settings.email}?subject=${emailSubject}&body=${buildOrderMessage()}`;
-  const smsUrl = `sms:${settings.phone.replace(/\s/g, "")}?&body=${buildOrderMessage()}`;
+  const smsUrl = `sms:${settings.phone.replace(/\s/g, "")}?body=${buildOrderMessage()}`;
 
   function addToCart(product: Product, color: string) {
     if (!orderingAvailable || orderPending) return;
@@ -275,13 +292,16 @@ export default function StoreFront({
       })),
     };
     try {
-      await onCreateOrder(order);
+      const fingerprint = JSON.stringify([order.customerName, order.phone, order.email, order.note, order.deliveryLocationId, order.deliveryFee, order.items.map(item => [item.id, item.color, item.qty, item.price])]);
+      if (!retryKey.current || retryKey.current.fingerprint !== fingerprint) retryKey.current = { fingerprint, key: crypto.randomUUID() };
+      await onCreateOrder({ ...order, idempotencyKey: retryKey.current.key });
+      retryKey.current = null;
       setOrderSuccess("Order sent! Use WhatsApp, email or SMS below to notify the owner.");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && onRefreshCatalog) {
         try {
           const latest = await onRefreshCatalog();
-          const available = [...latest.products.filter(p => p.id !== "iphone-7-99-product"), ...latest.iPhones.map(phoneProductFromIPhone)];
+          const available = [...latest.products.filter(p => p.id !== LEGACY_IPHONE_PRODUCT_ID), ...latest.iPhones.map(phoneProductFromIPhone)];
           let changed = false;
           const updated = cart.flatMap(item => {
             const product = available.find(p => p.id === item.product.id);
@@ -318,13 +338,14 @@ export default function StoreFront({
   }
 
   function handleLogoClick() {
-    const next = ownerClicks + 1;
-    setOwnerClicks(next);
-    if (next >= 5) {
-      setOwnerClicks(0);
+    ownerClicks.current += 1;
+    clearTimeout(ownerClickTimer.current);
+    if (ownerClicks.current >= 5) {
+      ownerClicks.current = 0;
       onSwitchToOwner();
+      return;
     }
-    setTimeout(() => setOwnerClicks(0), 3000);
+    ownerClickTimer.current = setTimeout(() => { ownerClicks.current = 0; }, 3000);
   }
 
   function goToMedia(index: number) {
@@ -368,8 +389,7 @@ export default function StoreFront({
           <div className="flex items-center justify-between h-16 sm:h-20">
             <button onClick={handleLogoClick} className="flex items-center gap-2 select-none">
               <span className="text-xl sm:text-2xl font-light tracking-[0.25em] text-[#1a1a1a]">
-                {settings.businessName.replace(" & Co.", "").replace("& Co.", "").toUpperCase()}
-                <span style={{ color: accent }}>&</span>CO
+                {settings.businessName.toUpperCase()}
               </span>
             </button>
             <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-gray-500">
@@ -378,11 +398,11 @@ export default function StoreFront({
               <a href="#contact" className="hover:text-[#1a1a1a] transition-colors">Contact</a>
             </nav>
             <div className="flex items-center gap-3">
-              <button onClick={() => setCartOpen(true)} className="relative p-2 hover:bg-gray-100 rounded-full transition-colors">
+              <button aria-label="Open cart" onClick={() => setCartOpen(true)} className="relative p-2 hover:bg-gray-100 rounded-full transition-colors">
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007ZM8.625 10.5a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.5 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" /></svg>
                 {cartCount > 0 && <span className="absolute -top-1 -right-1 w-5 h-5 text-white text-[10px] font-bold flex items-center justify-center rounded-full" style={{ backgroundColor: accent }}>{cartCount}</span>}
               </button>
-              <button onClick={() => setMobileMenu(!mobileMenu)} className="md:hidden p-2 hover:bg-gray-100 rounded-full transition-colors">
+              <button aria-label={mobileMenu ? "Close menu" : "Open menu"} aria-expanded={mobileMenu} onClick={() => setMobileMenu(!mobileMenu)} className="md:hidden p-2 hover:bg-gray-100 rounded-full transition-colors">
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>{mobileMenu ? <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /> : <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 9h16.5m-16.5 6.75h16.5" />}</svg>
               </button>
             </div>
@@ -510,7 +530,7 @@ export default function StoreFront({
       <footer className="bg-[#1a1a1a] text-white/40 py-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-sm font-light tracking-[0.25em]">{settings.businessName.toUpperCase().replace(" & ", "&")}</p>
-          <p className="text-xs">© 2025 {settings.businessName} All rights reserved. {settings.location}.</p>
+          <p className="text-xs">© {new Date().getFullYear()} {settings.businessName} All rights reserved. {settings.location}.</p>
         </div>
       </footer>
 
@@ -558,7 +578,7 @@ export default function StoreFront({
           <div className="sticky top-0 z-40 border-b border-[#eae4dc] bg-white/90 backdrop-blur-xl">
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-8 sm:py-4">
               <button type="button" onClick={closeProduct} className="group flex items-center gap-2 rounded-full border border-[#e8e1d8] bg-white px-3 py-2.5 text-xs font-semibold transition hover:border-[#b08d57] hover:bg-[#faf5ef] sm:px-5 sm:text-sm"><span aria-hidden="true" className="text-base transition-transform group-hover:-translate-x-1">←</span> Back to shop</button>
-              <span className="hidden text-sm font-light tracking-[0.24em] sm:block">{settings.businessName.replace(" & Co.", "").replace("& Co.", "").toUpperCase()} <span style={{ color: accent }}>&amp;</span> CO</span>
+              <span className="hidden text-sm font-light tracking-[0.24em] sm:block">{settings.businessName.toUpperCase()}</span>
               <button type="button" onClick={() => setCartOpen(true)} className="rounded-full bg-[#1a1a1a] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5c4a38] sm:text-sm">Bag ({cartCount})</button>
             </div>
           </div>
@@ -623,11 +643,11 @@ export default function StoreFront({
       {/* CART DRAWER */}
       {cartOpen && (
         <div className="fixed inset-0 z-[60] flex justify-end bg-black/40 backdrop-blur-sm" onClick={() => setCartOpen(false)}>
-          <div className="bg-white w-full sm:w-[420px] h-full flex flex-col" onClick={(e) => e.stopPropagation()}>
+          <div ref={cartDialogRef} role="dialog" aria-modal="true" aria-label="Your cart" tabIndex={-1} className="bg-white w-full sm:w-[420px] h-full flex flex-col" onClick={(e) => e.stopPropagation()}>
             {/* Fixed header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 shrink-0">
               <h2 className="text-lg font-semibold">Your Cart ({cartCount})</h2>
-              <button onClick={() => setCartOpen(false)} className="p-2 hover:bg-gray-100 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg></button>
+              <button aria-label="Close cart" onClick={() => setCartOpen(false)} className="p-2 hover:bg-gray-100 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg></button>
             </div>
 
             {/* Scrollable body — items + checkout together */}

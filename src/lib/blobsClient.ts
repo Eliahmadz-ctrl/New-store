@@ -10,12 +10,13 @@ async function request(path: string, init?: RequestInit): Promise<any> {
   }
   return res.json();
 }
-export async function loadAllBlobs() {
+export async function loadAllBlobs(owner = false) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
-  try { return await request("load-data", { cache: "no-store", signal: controller.signal }); }
+  try { return await request(owner ? "load-data?view=owner" : "load-data?view=public", { cache: "no-store", signal: controller.signal }); }
   finally { clearTimeout(timeout); }
 }
+export const getSession = () => request("owner-session", { cache: "no-store", signal: AbortSignal.timeout(10000) });
 export const login = (password: string) => request("owner-session", { method: "POST", body: JSON.stringify({ password }) });
 export const logout = () => request("owner-session", { method: "DELETE" });
 export const createOrder = (order: unknown) => request("orders", { method: "POST", body: JSON.stringify(order) });
@@ -36,8 +37,10 @@ function send(key: string, value: unknown): Promise<void> {
 export function cancelSaves() { timers.forEach(clearTimeout); timers.clear(); pending.clear(); }
 export async function flushSaves() {
   timers.forEach(clearTimeout); timers.clear();
-  await Promise.all(Array.from(pending.entries(), ([key, value]) => send(key, value)));
+  // Wait for existing requests before sending any newer queued values. This
+  // avoids posting an in-flight value twice while retaining failed changes.
   await Promise.all(inflight.values());
+  await Promise.all(Array.from(pending.entries(), ([key, value]) => send(key, value)));
 }
 export function debouncedSave(key: string, value: unknown, onError: (message: string) => void) {
   pending.set(key, value);

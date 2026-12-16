@@ -21,14 +21,12 @@ The dashboard uses an eight-hour Secure, HttpOnly, SameSite cookie and rate-limi
 ```sh
 npm ci
 npm run dev
-npm test
-npm run build
-npx tsc --noEmit
+npm run check
 ```
 
-Plain Vite does not run the serverless API. The storefront shows defaults, owner login is unavailable and orders cannot be submitted. For API development use `vercel dev` with a separate test Redis database and the variables above. Customer and sales data are not persisted to browser localStorage.
+Plain Vite does not run the serverless API. The storefront shows defaults, owner login is unavailable and orders cannot be submitted. For API development install the Vercel CLI, link a test project, and use `vercel env pull .env.local` (or copy `.env.example` to `.env.local` and fill it in securely). Run `vercel dev` with a separate test Redis database; never connect a development instance to production data. Preview deployments need the Redis URL/token and owner credentials scoped to Preview and redeployed; prefer a separate test database and password so previews cannot edit production. Customer and sales data are not persisted to browser localStorage.
 
-The store defaults in `src/data.ts` are bundled into the public client; do not put private data in that file. Owner changes and customer orders require Redis. API tests use a mock Redis service; a full end-to-end test requires a configured test database.
+The store defaults in `src/data.ts` are bundled into the public client; do not put private data in that file. Legacy starter costs were previously public and remain in repository history, so they cannot be treated as secret. Starter costs used only for owner fallback are in server code, not the client bundle. Owner changes and customer orders require Redis. API tests use a mock Redis service; a full end-to-end test requires a configured test database.
 
 ## Delivery destinations and order notifications
 
@@ -48,3 +46,12 @@ Customers can open a dedicated product details page to see its description, addi
 ### Initial storefront snapshot
 
 Production builds capture the public storefront from `https://new-store-omega.vercel.app/api/load-data` and embed only public catalog, settings, and delivery fields as the initial preview. Live shared data replaces it after loading; ordering stays disabled until that succeeds. A production build fails if the public snapshot cannot be fetched, rather than publishing an old or empty preview. Non-production builds use the local starter data. Owner records and costs are not included in the snapshot, and it is not used by the dashboard reset action or written back to shared storage.
+
+## Operating limits and safeguards
+
+- Export the dashboard before resetting: the confirmation resets products, phones, settings, delivery prices and sales. Orders are retained. Exports reference image files but do not include them.
+- New phone records can define colours and quantities in the owner editor. Legacy phone records retain their previous four default colours until edited. Stock is not reserved or automatically decremented by orders.
+- Orders are stored in one Redis JSON value and are loaded in full by the dashboard. Plan archival and a migration to per-order storage before significant growth; no automatic archival is provided.
+- Uploaded images are content-addressed, deduplicated and rate-limited, but have no automatic deletion. Monitor Redis usage. Do not delete images without checking all references and backups.
+- Checkout retries for identical new-browser submissions are deduplicated for seven days. Providers are still contacted synchronously and may take several seconds; accepted notification does not mean delivered. Older browser versions may not send retry keys.
+- API tests mock Redis requests. The Lua and concurrent retry integration test runs against a disposable local Redis server when `redis-server` and `redis-cli` are on PATH (and is skipped otherwise); CI installs Redis for this test. Test end-to-end against an isolated configured database before promoting a deployment.

@@ -1,5 +1,5 @@
 {
-  "name": "react-vite-tailwind",
+  "name": "eliah-and-co",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -7,29 +7,28 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test tests/*.test.ts tests/*.test.tsx"
+    "test": "tsx --test tests/*.test.ts tests/*.test.tsx",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@netlify/blobs": "^10.7.9",
-    "@netlify/functions": "^5.3.0",
-    "@vercel/kv": "^3.0.0",
-    "clsx": "2.1.1",
+    "@upstash/redis": "^1.41.1",
     "react": "19.2.6",
-    "react-dom": "19.2.6",
-    "tailwind-merge": "3.4.0"
+    "react-dom": "19.2.6"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.1.17",
     "@testing-library/react": "^16.3.3",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "22.19.17",
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
+    "@vercel/node": "^41.0.0",
     "@vitejs/plugin-react": "5.1.1",
     "jsdom": "^31.0.0",
     "tailwindcss": "4.1.17",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
-    "vite": "7.3.2",
-    "vite-plugin-singlefile": "2.3.0"
+    "vite": "^7.3.8"
   }
 }

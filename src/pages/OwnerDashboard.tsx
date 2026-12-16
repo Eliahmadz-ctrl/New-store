@@ -1,4 +1,4 @@
-import { Dispatch, FormEvent, SetStateAction, useMemo, useState } from "react";
+import { Dispatch, FormEvent, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
 import {
   type BusinessSettings,
   type ColorVariant,
@@ -9,6 +9,7 @@ import {
   type SaleItem,
   type DeliveryLocation,
   getVariants,
+  phoneVariants,
   totalStock,
 } from "../data";
 
@@ -32,7 +33,7 @@ type Props = {
   sales: Sale[];
   setSales: Dispatch<SetStateAction<Sale[]>>;
   orders: CustomerOrder[];
-  setOrders: Dispatch<SetStateAction<CustomerOrder[]>>;
+  onUpdateOrder: (id: string, status: CustomerOrder["status"] | "delete") => Promise<void>;
   deliveryLocations: DeliveryLocation[];
   setDeliveryLocations: Dispatch<SetStateAction<DeliveryLocation[]>>;
   onResetData: () => void;
@@ -66,10 +67,12 @@ const inputClass = "w-full rounded-2xl border border-gray-200 bg-white px-4 py-3
 
 export default function OwnerDashboard({
   products, setProducts, iPhones, setIPhones, settings, setSettings,
-  sales, setSales, orders, setOrders, deliveryLocations, setDeliveryLocations, 
+  sales, setSales, orders, onUpdateOrder, deliveryLocations, setDeliveryLocations,
   onResetData, onSwitchToStore,
 }: Props) {
   const [imageUploads, setImageUploads] = useState(0);
+  const editorVersion = useRef(0);
+  const renderedEditorVersion = editorVersion.current;
   const [imageError, setImageError] = useState("");
   const changeImageUploads = (delta: number) => setImageUploads(count => Math.max(0, count + delta));
   const [tab, setTab] = useState<OwnerTab>("overview");
@@ -95,8 +98,8 @@ export default function OwnerDashboard({
   const projectedProfit = products.reduce((s, p) => s + productMetrics(p).profit, 0);
   const totalUnits = products.reduce((s, p) => s + totalStock(p), 0);
   const lowStock = products.filter((p) => totalStock(p) <= 25);
-  const revenueToDate = sales.reduce((s, sale) => s + sale.items.reduce((a, i) => a + i.price * i.qty, 0) - sale.discount, 0);
-  const profitToDate = sales.reduce((s, sale) => s + sale.items.reduce((a, i) => a + (i.price - i.cost) * i.qty, 0) - sale.discount, 0);
+  const revenueToDate = sales.reduce((s, sale) => s + Math.max(0, sale.items.reduce((a, i) => a + i.price * i.qty, 0) - sale.discount), 0);
+  const profitToDate = sales.reduce((s, sale) => s + Math.max(0, sale.items.reduce((a, i) => a + i.price * i.qty, 0) - sale.discount) - sale.items.reduce((a, i) => a + i.cost * i.qty, 0), 0);
   const saleSubtotal = saleCart.reduce((s, i) => s + i.price * i.qty, 0);
   const saleTotal = Math.max(0, saleSubtotal - saleDiscount);
 
@@ -106,12 +109,19 @@ export default function OwnerDashboard({
     { id: "roi", label: "ROI" }, { id: "settings", label: "Settings" },
   ];
 
-  function notify(m: string) { setNotice(m); setTimeout(() => setNotice(""), 2400); }
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+  useEffect(() => { if (!products.some(product => product.id === saleProductId)) setSaleProductId(products[0]?.id ?? ""); }, [products, saleProductId]);
+  function notify(m: string) { setNotice(m); clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(""), 2400); }
 
   function saveProduct(e: FormEvent) {
     e.preventDefault();
     if (imageUploads || !productDraft?.name.trim()) return;
     if (!validGallery(productDraft.gallery)) { alert("Use a valid image or direct video URL in the gallery."); return; }
+    if (!validGallery([{ type: "image", url: productDraft.image }, ...(productDraft.variants || []).map(v => ({ type: "image" as const, url: v.image }))])) { alert("Use valid image URLs for the product and colours."); return; }
+    const colors = (productDraft.variants || []).map(v => v.color.trim().toLowerCase()).filter(Boolean);
+    if (new Set(colors).size !== colors.length) { alert("Each variant must have a unique color."); return; }
+    if ([productDraft.unitCost, productDraft.shipping, productDraft.unitPrice].some(n => !Number.isFinite(Number(n)) || Number(n) < 0)) { alert("Prices and costs must be non-negative."); return; }
     const cleaned: Product = {
       id: productDraft.id ?? safeId("product"), name: productDraft.name.trim(),
       category: productDraft.category.trim() || "General", unitCost: Number(productDraft.unitCost) || 0,
@@ -126,7 +136,7 @@ export default function OwnerDashboard({
     setProductDraft(null); notify("Product saved");
   }
 
-  function duplicateProduct(p: Product) { setProducts((c) => [{ ...p, id: safeId("product"), name: `${p.name} Copy`, badge: "Draft" }, ...c]); notify("Product duplicated"); }
+  function duplicateProduct(p: Product) { setProducts((c) => [{ ...p, id: safeId("product"), name: `${p.name} Copy`, variants: p.variants.map(v => ({ ...v })), gallery: p.gallery?.map(item => ({ ...item })), badge: undefined }, ...c]); notify("Product duplicated"); }
   function deleteProduct(id: string) { if (!confirm("Delete this product?")) return; setProducts((c) => c.filter((p) => p.id !== id)); notify("Product deleted"); }
 
   function adjustVariantStock(productId: string, color: string, amount: number) {
@@ -140,20 +150,25 @@ export default function OwnerDashboard({
   function saveIPhone(e: FormEvent) {
     e.preventDefault(); if (imageUploads || !iPhoneDraft?.name.trim()) return;
     if (!validGallery(iPhoneDraft.gallery)) { alert("Use a valid image or direct video URL in the gallery."); return; }
-    const cleaned: IPhoneModel = { image: iPhoneDraft.image?.trim() || undefined, description: iPhoneDraft.description?.trim() || undefined, details: iPhoneDraft.details?.trim() ?? "", gallery: cleanGallery(iPhoneDraft.gallery), galleryCustomized: true, id: iPhoneDraft.id ?? safeId("iphone"), name: iPhoneDraft.name.trim(), condition: iPhoneDraft.condition, yuanPrice: Number(iPhoneDraft.yuanPrice) || 0, zmwPrice: Number(iPhoneDraft.zmwPrice) || 0, shipping: Number(iPhoneDraft.shipping) || 0, total: (Number(iPhoneDraft.zmwPrice) || 0) + (Number(iPhoneDraft.shipping) || 0) };
+    if (!validGallery([{ type: "image", url: iPhoneDraft.image || "" }])) { alert("Use a valid main phone image URL."); return; }
+    if ([iPhoneDraft.yuanPrice, iPhoneDraft.zmwPrice, iPhoneDraft.shipping].some(n => !Number.isFinite(Number(n)) || Number(n) < 0)) { alert("Prices and costs must be non-negative."); return; }
+    const variants = phoneVariants(iPhoneDraft);
+    const names = variants.map(v => v.color.trim().toLowerCase());
+    if (!variants.length || names.some(name => !name) || new Set(names).size !== names.length) { alert("Enter a unique name for each phone colour."); return; }
+    const cleaned: IPhoneModel = { variants: variants.map(v => ({ color: v.color.trim(), stock: Math.max(0, Math.round(Number(v.stock) || 0)), image: v.image || "" })), image: iPhoneDraft.image?.trim() || undefined, description: iPhoneDraft.description?.trim() || undefined, details: iPhoneDraft.details?.trim() ?? "", gallery: cleanGallery(iPhoneDraft.gallery), galleryCustomized: true, id: iPhoneDraft.id ?? safeId("iphone"), name: iPhoneDraft.name.trim(), condition: iPhoneDraft.condition, yuanPrice: Number(iPhoneDraft.yuanPrice) || 0, zmwPrice: Number(iPhoneDraft.zmwPrice) || 0, shipping: Number(iPhoneDraft.shipping) || 0, total: (Number(iPhoneDraft.zmwPrice) || 0) + (Number(iPhoneDraft.shipping) || 0) };
     setIPhones((c) => c.some((i) => i.id === cleaned.id) ? c.map((i) => i.id === cleaned.id ? cleaned : i) : [cleaned, ...c]);
     setIPhoneDraft(null); notify("Phone pricing saved");
   }
   function deleteIPhone(id: string) { if (!confirm("Delete?")) return; setIPhones((c) => c.filter((i) => i.id !== id)); notify("Deleted"); }
 
   function addSaleItem() { const p = products.find((i) => i.id === saleProductId); if (!p) return; const q = Math.max(1, Math.round(Number(saleQty) || 1)); setSaleCart((c) => { const ex = c.find((i) => i.id === p.id); if (ex) return c.map((i) => i.id === p.id ? { ...i, qty: i.qty + q } : i); return [...c, { id: p.id, name: p.name, qty: q, price: p.unitPrice, cost: p.unitCost }]; }); setSaleQty(1); }
-  function completeSale() { if (!saleCart.length) return; const s: Sale = { id: safeId("sale"), customerName: saleCustomer.trim() || "Walk-in", paymentMethod: salePayment, status: "Paid", createdAt: new Date().toISOString(), items: saleCart, discount: Number(saleDiscount) || 0 }; setSales((c) => [s, ...c]); setSaleCart([]); setSaleDiscount(0); setSaleCustomer("Walk-in customer"); notify("Sale completed"); }
+  function completeSale() { if (!saleCart.length) return; const s: Sale = { id: safeId("sale"), customerName: saleCustomer.trim() || "Walk-in", paymentMethod: salePayment, status: "Paid", createdAt: new Date().toISOString(), items: saleCart, discount: Math.min(saleSubtotal, Math.max(0, Number(saleDiscount) || 0)) }; setSales((c) => [s, ...c]); setSaleCart([]); setSaleDiscount(0); setSaleCustomer("Walk-in customer"); notify("Sale completed"); }
   function deleteSale(id: string) { if (!confirm("Delete sale?")) return; setSales((c) => c.filter((s) => s.id !== id)); notify("Sale deleted"); }
-  function updateOrderStatus(id: string, status: CustomerOrder["status"]) { setOrders((c) => c.map((o) => o.id === id ? { ...o, status } : o)); notify("Status updated"); }
-  function deleteOrder(id: string) { if (!confirm("Delete order?")) return; setOrders((c) => c.filter((o) => o.id !== id)); notify("Order deleted"); }
+  async function updateOrderStatus(id: string, status: CustomerOrder["status"]) { try { await onUpdateOrder(id, status); notify("Status updated"); } catch { notify("Could not update order. Please retry."); } }
+  async function deleteOrder(id: string) { if (!confirm("Delete order?")) return; try { await onUpdateOrder(id, "delete"); notify("Order deleted"); } catch { notify("Could not delete order. Please retry."); } }
 
   function exportData() {
-    const blob = new Blob([JSON.stringify({ products, iPhones, sales, orders, settings, exportedAt: new Date().toISOString() }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ products, iPhones, sales, orders, settings, deliveryLocations, exportedAt: new Date().toISOString() }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = "eliah-and-co-data.json"; a.click(); URL.revokeObjectURL(url); notify("Exported");
   }
 
@@ -167,8 +182,9 @@ export default function OwnerDashboard({
   async function uploadOwnerPhoto(file: File, apply: (url: string) => void) {
     setImageError("");
     changeImageUploads(1);
-    try { apply(await uploadPhoto(file)); }
-    catch (err) { setImageError(err instanceof Error ? err.message : "Could not upload the photo."); }
+    const version = editorVersion.current;
+    try { const url = await uploadPhoto(file); if (version === editorVersion.current) apply(url); }
+    catch (err) { if (version === editorVersion.current) setImageError(err instanceof Error ? err.message : "Could not upload the photo."); }
     finally { changeImageUploads(-1); }
   }
 
@@ -404,9 +420,9 @@ export default function OwnerDashboard({
                     <p className="mt-1 font-bold text-sm h-10 line-clamp-2">{loc.name}</p>
                     <div className="mt-4 flex items-center gap-3">
                       <span className="text-sm font-bold text-gray-400">K</span>
-                      <input type="number" value={loc.fee} onChange={(e) => {
+                      <input type="number" min="0" value={loc.fee} onChange={(e) => {
                         const newLocs = [...deliveryLocations];
-                        newLocs[idx] = { ...newLocs[idx], fee: Number(e.target.value) || 0 };
+                        newLocs[idx] = { ...newLocs[idx], fee: Math.max(0, Number(e.target.value) || 0) };
                         setDeliveryLocations(newLocs);
                       }} className={inputClass} />
                     </div>
@@ -424,14 +440,14 @@ export default function OwnerDashboard({
           <form onSubmit={saveProduct} className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             {imageUploads > 0 && <p role="status" className="mb-4 rounded-2xl bg-amber-50 p-3 text-sm font-semibold text-amber-800">Preparing and uploading your photo… Please wait before saving.</p>}
             {imageError && <p role="alert" className="mb-4 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{imageError}</p>}
+            <div className="mb-5 flex items-center justify-between"><h2 className="text-2xl font-black">{productDraft.id ? "Edit Product" : "New Product"}</h2><button type="button" onClick={() => { editorVersion.current++; setImageError(""); setProductDraft(null); }} className="rounded-full bg-gray-100 px-4 py-2 text-sm font-bold">Close</button></div>
             <fieldset disabled={imageUploads > 0}>
-            <div className="mb-5 flex items-center justify-between"><h2 className="text-2xl font-black">{productDraft.id ? "Edit Product" : "New Product"}</h2><button type="button" onClick={() => { setImageError(""); setProductDraft(null); }} className="rounded-full bg-gray-100 px-4 py-2 text-sm font-bold">Close</button></div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name"><input required value={productDraft.name} onChange={(e) => setProductDraft({ ...productDraft, name: e.target.value })} className={inputClass} /></Field>
               <Field label="Category"><input value={productDraft.category} onChange={(e) => setProductDraft({ ...productDraft, category: e.target.value })} className={inputClass} /></Field>
-              <Field label="Unit cost"><input type="number" step="0.01" value={productDraft.unitCost} onChange={(e) => setProductDraft({ ...productDraft, unitCost: Number(e.target.value) })} className={inputClass} /></Field>
-              <Field label="Shipping"><input type="number" step="0.01" value={productDraft.shipping} onChange={(e) => setProductDraft({ ...productDraft, shipping: Number(e.target.value) })} className={inputClass} /></Field>
-              <Field label="Selling price"><input type="number" step="0.01" value={productDraft.unitPrice} onChange={(e) => setProductDraft({ ...productDraft, unitPrice: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="Unit cost"><input type="number" min="0" step="0.01" value={productDraft.unitCost} onChange={(e) => setProductDraft({ ...productDraft, unitCost: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="Shipping"><input type="number" min="0" step="0.01" value={productDraft.shipping} onChange={(e) => setProductDraft({ ...productDraft, shipping: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="Selling price"><input type="number" min="0" step="0.01" value={productDraft.unitPrice} onChange={(e) => setProductDraft({ ...productDraft, unitPrice: Number(e.target.value) })} className={inputClass} /></Field>
               <Field label="Badge"><input value={productDraft.badge ?? ""} onChange={(e) => setProductDraft({ ...productDraft, badge: e.target.value })} className={inputClass} /></Field>
               <Field label="Main image URL (or upload)">
                 <input value={productDraft.image} onChange={(e) => setProductDraft({ ...productDraft, image: e.target.value })} className={inputClass} placeholder="Paste URL or upload below" />
@@ -443,7 +459,7 @@ export default function OwnerDashboard({
               <div className="sm:col-span-2"><Field label="More product information (optional)"><textarea value={productDraft.details ?? ""} onChange={(e) => setProductDraft({ ...productDraft, details: e.target.value })} className={`${inputClass} min-h-24`} placeholder="Materials, features, sizing or care instructions" /></Field></div>
             </div>
 
-            <GalleryEditor onPendingChange={changeImageUploads} gallery={productDraft.gallery} update={fn => setProductDraft(current => current ? { ...current, gallery: fn(current.gallery || []) } : current)} />
+            <GalleryEditor onPendingChange={changeImageUploads} gallery={productDraft.gallery} update={fn => { if (renderedEditorVersion === editorVersion.current) setProductDraft(current => current ? { ...current, gallery: fn(current.gallery || []) } : current); }} />
 
             {/* VARIANT EDITOR */}
             <div className="mt-6 border-t border-gray-100 pt-6">
@@ -477,14 +493,14 @@ export default function OwnerDashboard({
           <form onSubmit={saveIPhone} className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             {imageUploads > 0 && <p role="status" className="mb-4 rounded-2xl bg-amber-50 p-3 text-sm font-semibold text-amber-800">Preparing and uploading your photo… Please wait before saving.</p>}
             {imageError && <p role="alert" className="mb-4 rounded-2xl bg-red-50 p-3 text-sm text-red-700">{imageError}</p>}
+            <div className="mb-5 flex items-center justify-between"><h2 className="text-2xl font-black">{iPhoneDraft.id ? "Edit Phone" : "New Phone"}</h2><button type="button" onClick={() => { editorVersion.current++; setImageError(""); setIPhoneDraft(null); }} className="rounded-full bg-gray-100 px-4 py-2 text-sm font-bold">Close</button></div>
             <fieldset disabled={imageUploads > 0}>
-            <div className="mb-5 flex items-center justify-between"><h2 className="text-2xl font-black">{iPhoneDraft.id ? "Edit Phone" : "New Phone"}</h2><button type="button" onClick={() => { setImageError(""); setIPhoneDraft(null); }} className="rounded-full bg-gray-100 px-4 py-2 text-sm font-bold">Close</button></div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Model"><input required value={iPhoneDraft.name} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, name: e.target.value })} className={inputClass} /></Field>
               <Field label="Condition"><select value={iPhoneDraft.condition} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, condition: e.target.value as "99%" | "NEW" })} className={inputClass}><option>99%</option><option>NEW</option></select></Field>
-              <Field label="Yuan"><input type="number" step="0.01" value={iPhoneDraft.yuanPrice} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, yuanPrice: Number(e.target.value) })} className={inputClass} /></Field>
-              <Field label="ZMW"><input type="number" step="0.01" value={iPhoneDraft.zmwPrice} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, zmwPrice: Number(e.target.value) })} className={inputClass} /></Field>
-              <Field label="Shipping"><input type="number" step="0.01" value={iPhoneDraft.shipping} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, shipping: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="Yuan"><input type="number" min="0" step="0.01" value={iPhoneDraft.yuanPrice} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, yuanPrice: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="ZMW"><input type="number" min="0" step="0.01" value={iPhoneDraft.zmwPrice} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, zmwPrice: Number(e.target.value) })} className={inputClass} /></Field>
+              <Field label="Shipping"><input type="number" min="0" step="0.01" value={iPhoneDraft.shipping} onChange={(e) => setIPhoneDraft({ ...iPhoneDraft, shipping: Number(e.target.value) })} className={inputClass} /></Field>
               <div className="rounded-2xl bg-gray-50 p-4"><p className="text-xs font-bold uppercase text-gray-400">Auto total</p><p className="mt-2 text-2xl font-black text-[#b08d57]">{money((Number(iPhoneDraft.zmwPrice) || 0) + (Number(iPhoneDraft.shipping) || 0))}</p></div>
             </div>
             <div className="mt-5 space-y-4">
@@ -492,7 +508,10 @@ export default function OwnerDashboard({
               <Field label="Description"><textarea value={iPhoneDraft.description ?? ""} onChange={e => setIPhoneDraft({ ...iPhoneDraft, description: e.target.value })} className={inputClass} placeholder="Optional description" /></Field>
               <Field label="More product information"><textarea value={iPhoneDraft.details ?? ""} onChange={e => setIPhoneDraft({ ...iPhoneDraft, details: e.target.value })} className={inputClass} placeholder="Features, condition or specifications" /></Field>
             </div>
-            <GalleryEditor onPendingChange={changeImageUploads} gallery={iPhoneDraft.gallery} update={fn => setIPhoneDraft(current => current ? { ...current, gallery: fn(current.gallery || []) } : current)} />
+            <div className="mt-6 border-t border-gray-100 pt-6"><div className="flex items-center justify-between"><h3 className="text-lg font-black">Phone colours and stock</h3><button type="button" className="rounded-full bg-gray-100 px-4 py-2 text-xs font-bold" onClick={() => setIPhoneDraft({ ...iPhoneDraft, variants: [...phoneVariants(iPhoneDraft), { color: "", stock: 0, image: "" }] })}>Add Colour</button></div>
+              {phoneVariants(iPhoneDraft).map((variant, index) => <div key={index} className="mt-3 flex gap-2"><input aria-label={`Phone colour ${index + 1}`} value={variant.color} onChange={e => setIPhoneDraft({ ...iPhoneDraft, variants: phoneVariants(iPhoneDraft).map((v, i) => i === index ? { ...v, color: e.target.value } : v) })} className={inputClass} /><input aria-label={`Phone stock ${index + 1}`} type="number" min="0" value={variant.stock} onChange={e => setIPhoneDraft({ ...iPhoneDraft, variants: phoneVariants(iPhoneDraft).map((v, i) => i === index ? { ...v, stock: Math.max(0, Math.round(Number(e.target.value) || 0)) } : v) })} className={inputClass} /><button type="button" aria-label={`Remove phone colour ${index + 1}`} onClick={() => setIPhoneDraft({ ...iPhoneDraft, variants: phoneVariants(iPhoneDraft).filter((_, i) => i !== index) })}>Remove</button></div>)}
+            </div>
+            <GalleryEditor onPendingChange={changeImageUploads} gallery={iPhoneDraft.gallery} update={fn => { if (renderedEditorVersion === editorVersion.current) setIPhoneDraft(current => current ? { ...current, gallery: fn(current.gallery || []) } : current); }} />
             <button type="submit" className="mt-6 w-full rounded-full bg-[#1d1d1f] py-4 text-sm font-black text-white">Save Phone</button>
             </fieldset>
           </form>

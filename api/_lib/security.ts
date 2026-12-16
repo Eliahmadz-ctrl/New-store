@@ -1,5 +1,5 @@
 import { createHmac, createHash, timingSafeEqual } from "node:crypto";
-import { kv } from "@vercel/kv";
+import { kv } from "./kv.js";
 
 const COOKIE = "eliah_owner";
 const SESSION_SECONDS = 8 * 60 * 60;

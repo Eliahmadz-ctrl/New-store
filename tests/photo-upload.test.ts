@@ -16,7 +16,7 @@ test("larger photos are resized before uploading, with clear size and format err
     Object.assign(globalThis, { document: dom.window.document, Image: FakeImage });
     URL.createObjectURL = () => "blob:photo";
     URL.revokeObjectURL = () => {};
-    dom.window.HTMLCanvasElement.prototype.getContext = function() { return { drawImage: () => dimensions.push([this.width, this.height]) } as any; } as any;
+    dom.window.HTMLCanvasElement.prototype.getContext = function(this: HTMLCanvasElement) { return { drawImage: () => dimensions.push([this.width, this.height]) } as any; } as any;
     dom.window.HTMLCanvasElement.prototype.toDataURL = function(_type: string, quality: any) {
       return `data:image/jpeg;base64,${"A".repeat(quality > 0.74 ? 420000 : 240000)}`;
     };

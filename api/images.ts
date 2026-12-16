@@ -1,6 +1,7 @@
+import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash } from "node:crypto";
-import { kv } from "@vercel/kv";
-import { isOwner, json, sameOrigin } from "./_lib/security.js";
+import { kv } from "./_lib/kv.js";
+import { isOwner, json, rateLimit, sameOrigin } from "./_lib/security.js";
 
 // Images are stored independently from the catalog, avoiding the request-size
 // limit for whole-catalog saves. IDs are content hashes, so duplicates are reused.
@@ -21,7 +22,7 @@ function imageBytes(data: unknown): { bytes: Buffer; type: string } | undefined 
   return valid ? { bytes, type } : undefined;
 }
 
-export default async function handler(req: any, res: any) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "GET") {
     const id = req.query?.id;
     if (typeof id !== "string" || !idPattern.test(id)) return json(res, 400, { error: "Invalid image ID" });
@@ -38,6 +39,7 @@ export default async function handler(req: any, res: any) {
   if (!image) return json(res, 400, { error: "Invalid or oversized image" });
   const id = createHash("sha256").update(image.type).update(image.bytes).digest("hex");
   try {
+    if (!(await rateLimit(req, "image-upload", 200, 3600))) return json(res, 429, { error: "Too many uploads. Try again later." });
     await kv.set(`image:${id}`, req.body.image);
     return json(res, 200, { url: `/api/images?id=${id}` });
   } catch { return json(res, 503, { error: "Image storage unavailable" }); }
