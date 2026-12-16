@@ -101,34 +101,20 @@ export default function StoreFront({
   const lightboxScrollRef = useRef<HTMLDivElement>(null);
   const lightboxTriggerRef = useRef<HTMLElement | null>(null);
 
+  const lightboxOpen = lightboxIndex !== null;
   useEffect(() => {
-    if (lightboxIndex === null) return;
+    if (!lightboxOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    lightboxRef.current?.focus();
+    lightboxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const scrollArea = lightboxScrollRef.current;
-    const target = scrollArea?.querySelector<HTMLElement>(`[data-photo-index="${lightboxIndex}"]`);
-    if (scrollArea && target) scrollArea.scrollTop = target.offsetTop;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setLightboxIndex(null);
-      if (event.key === "Tab") {
-        // The close button is the only interactive control inside the viewer.
-        event.preventDefault();
-        lightboxRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
+    if (scrollArea) scrollArea.scrollLeft = (lightboxIndex ?? 0) * scrollArea.clientWidth;
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
       lightboxTriggerRef.current?.focus();
     };
-  }, [lightboxIndex]);
+  }, [lightboxOpen]);
 
-  function openLightbox(index: number, trigger: HTMLElement) {
-    lightboxTriggerRef.current = trigger;
-    setLightboxIndex(index);
-  }
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -306,6 +292,22 @@ export default function StoreFront({
   const modalImage = selectedProduct
     ? selectedVariant?.image || variantImage(selectedProduct, selectedColor)
     : "";
+  const lightboxPhotos = [{ type: "image" as const, url: modalImage }, ...displayGallery]
+    .map((media, mediaIndex) => ({ media, mediaIndex }))
+    .filter(({ media }) => media.type === "image");
+
+  function openLightbox(mediaIndex: number, trigger: HTMLElement) {
+    lightboxTriggerRef.current = trigger;
+    setLightboxIndex(Math.max(0, lightboxPhotos.findIndex(photo => photo.mediaIndex === mediaIndex)));
+  }
+
+  function goToLightboxPhoto(index: number) {
+    const next = Math.max(0, Math.min(index, lightboxPhotos.length - 1));
+    setLightboxIndex(next);
+    const element = lightboxScrollRef.current;
+    element?.scrollTo({ left: next * element.clientWidth, behavior: "smooth" });
+  }
+
   const colorStock = selectedProduct ? variantStock(selectedProduct, selectedColor) : 0;
   const cartQtyForColor = selectedProduct
     ? cart.find((i) => i.product.id === selectedProduct.id && i.color === selectedColor)?.qty ?? 0
@@ -468,18 +470,37 @@ export default function StoreFront({
       </>}
 
       {selectedProduct && lightboxIndex !== null && (
-        <div ref={lightboxRef} role="dialog" aria-modal="true" aria-label={`${selectedProduct.name} full photos`} tabIndex={-1} className="fixed inset-0 z-[100] flex flex-col bg-[#151310]/95 text-white outline-none">
+        <div ref={lightboxRef} role="dialog" aria-modal="true" aria-label={`${selectedProduct.name} full photos`} tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); setLightboxIndex(null); }
+            if (event.key === "ArrowLeft") { event.preventDefault(); goToLightboxPhoto(lightboxIndex - 1); }
+            if (event.key === "ArrowRight") { event.preventDefault(); goToLightboxPhoto(lightboxIndex + 1); }
+            if (event.key === "Tab") {
+              const buttons = Array.from(lightboxRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+              const first = buttons[0], last = buttons[buttons.length - 1];
+              if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+              else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+            }
+          }} className="fixed inset-0 z-[100] flex flex-col bg-[#151310]/95 text-white outline-none">
           <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-8">
-            <div><p className="font-semibold">{selectedProduct.name}</p><p className="text-xs text-white/70">Scroll to see all photos</p></div>
+            <div><p className="font-semibold">{selectedProduct.name}</p><p className="text-xs text-white/70">Swipe or use the arrows to see photos</p></div>
             <button type="button" aria-label="Close full photos" onClick={() => setLightboxIndex(null)} className="rounded-full bg-white/15 px-4 py-2 text-sm font-semibold hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-white">Close ✕</button>
           </div>
-          <div ref={lightboxScrollRef} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-8 sm:px-8">
-            {[{ type: "image" as const, url: modalImage }, ...displayGallery].map((media, index) => media.type === "image" && (
-              <figure key={index} data-photo-index={index} className="m-0 flex min-h-[75vh] flex-col items-center justify-center py-4">
-                <img src={"closeup" in media ? modalImage : media.url} alt={"example" in media && media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} full photo ${index + 1}`} className="max-h-[85vh] max-w-full object-contain" />
-                {"example" in media && media.example && <figcaption className="mt-3 text-sm text-white/80">Illustrative example · not the actual item</figcaption>}
-              </figure>
-            ))}
+          <div className="relative min-h-0 flex-1">
+            <div ref={lightboxScrollRef} aria-label="Full photo slides" onScroll={(event) => {
+              const el = event.currentTarget;
+              if (el.clientWidth) setLightboxIndex(Math.max(0, Math.min(lightboxPhotos.length - 1, Math.round(el.scrollLeft / el.clientWidth))));
+            }} className="flex h-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain scrollbar-hide">
+              {lightboxPhotos.map(({ media, mediaIndex }, index) => (
+                <figure key={mediaIndex} className="m-0 flex h-full w-full flex-shrink-0 snap-start flex-col items-center justify-center px-12 pb-12 sm:px-20">
+                  <img draggable={false} src={"closeup" in media ? modalImage : media.url} alt={"example" in media && media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} full photo ${index + 1}`} className="min-h-0 max-h-full max-w-full object-contain" />
+                  {"example" in media && media.example && <figcaption className="mt-3 text-center text-sm text-white/80">Illustrative example · not the actual item</figcaption>}
+                </figure>
+              ))}
+            </div>
+            {lightboxPhotos.length > 1 && <button type="button" aria-disabled={lightboxIndex === 0} aria-label="Previous full photo" onClick={() => goToLightboxPhoto(lightboxIndex - 1)} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 w-10 h-10 text-2xl hover:bg-white/30 aria-disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-white sm:left-5">‹</button>}
+            {lightboxPhotos.length > 1 && <button type="button" aria-disabled={lightboxIndex === lightboxPhotos.length - 1} aria-label="Next full photo" onClick={() => goToLightboxPhoto(lightboxIndex + 1)} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/20 w-10 h-10 text-2xl hover:bg-white/30 aria-disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-white sm:right-5">›</button>}
+            <p aria-live="polite" className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/50 px-3 py-1 text-xs">{lightboxIndex + 1} / {lightboxPhotos.length}</p>
           </div>
         </div>
       )}

@@ -149,7 +149,7 @@ test("owner can upload a large gallery photo and cannot save before upload compl
 });
 
 
-test("home cards limit colors and full photo viewer scrolls through images", async () => {
+test("home cards limit colors and full photo viewer slides between images", async () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
   Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
@@ -157,7 +157,7 @@ test("home cards limit colors and full photo viewer scrolls through images", asy
   dom.window.scrollTo = function() {};
   const { render, fireEvent, cleanup, within } = await import("@testing-library/react");
   const { default: StoreFront } = await import("../src/pages/StoreFront");
-  const product: Product = { ...defaults[0], variants: ["Black", "White", "Blue", "Red", "Green"].map(color => ({ color, stock: 1, image: "" })), galleryCustomized: true, gallery: [{ type: "image", url: "https://example.com/second.jpg" }, { type: "video", url: "https://example.com/video.mp4" }] };
+  const product: Product = { ...defaults[0], variants: ["Black", "White", "Blue", "Red", "Green"].map(color => ({ color, stock: 1, image: "" })), galleryCustomized: true, gallery: [{ type: "video", url: "https://example.com/video.mp4" }, { type: "image", url: "https://example.com/second.jpg" }] };
   try {
     const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} />);
     assert.ok(ui.getByText("Black, White, Blue, Red +1 more"));
@@ -166,16 +166,27 @@ test("home cards limit colors and full photo viewer scrolls through images", asy
     const trigger = ui.getByRole("button", { name: `View ${product.name} photo in full` });
     fireEvent.click(trigger);
     let viewer = within(ui.getByRole("dialog", { name: `${product.name} full photos` }));
-    assert.ok(viewer.getByText("Scroll to see all photos"));
+    assert.ok(viewer.getByText("Swipe or use the arrows to see photos"));
+    assert.ok(viewer.getByText("1 / 2"));
     assert.equal(viewer.getAllByRole("img").length, 2);
     assert.equal(viewer.getAllByRole("img")[1].getAttribute("src"), "https://example.com/second.jpg");
     assert.equal(document.body.style.overflow, "hidden");
-    fireEvent.keyDown(window, { key: "Escape" });
+    const slides = viewer.getByLabelText("Full photo slides");
+    Object.defineProperty(slides, "clientWidth", { value: 300 });
+    fireEvent.click(viewer.getByRole("button", { name: "Next full photo" }));
+    assert.ok(viewer.getByText("2 / 2"));
+    fireEvent.keyDown(ui.getByRole("dialog"), { key: "ArrowLeft" });
+    assert.ok(viewer.getByText("1 / 2"));
+    slides.scrollLeft = 300;
+    fireEvent.scroll(slides);
+    assert.ok(viewer.getByText("2 / 2"));
+    fireEvent.keyDown(ui.getByRole("dialog"), { key: "Escape" });
     assert.equal(ui.queryByRole("dialog"), null);
     assert.equal(document.body.style.overflow, "");
     assert.equal(document.activeElement, trigger);
-    fireEvent.click(ui.getByRole("button", { name: "View photo 2 in full" }));
+    fireEvent.click(ui.getByRole("button", { name: "View photo 3 in full" }));
     viewer = within(ui.getByRole("dialog"));
+    assert.ok(viewer.getByText("2 / 2"));
     fireEvent.click(viewer.getByRole("button", { name: "Close full photos" }));
     assert.equal(ui.queryByRole("dialog"), null);
   } finally { cleanup(); dom.window.close(); }
