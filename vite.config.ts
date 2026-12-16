@@ -3,7 +3,6 @@ import { fileURLToPath } from "url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { applyProductionCatalogCopy } from "./scripts/apply-catalog-copy.mjs";
 import { publicSnapshot } from "./src/lib/storefrontSnapshot.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,7 +18,6 @@ function storefrontSnapshot() {
     async load(source: string) {
       if (source !== `\0${id}`) return;
       if (process.env.VERCEL_ENV !== "production") return "export default {}";
-      await applyProductionCatalogCopy();
       const response = await fetch("https://new-store-omega.vercel.app/api/load-data", { signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`Could not capture public storefront snapshot (${response.status})`);
       const data = publicSnapshot(await response.json());
