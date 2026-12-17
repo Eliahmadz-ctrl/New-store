@@ -1,0 +1,23 @@
+name: Temporary public catalogue image export
+on:
+  push:
+    branches:
+      - 'arena/a2424376-new-store'
+    paths:
+      - '.github/workflows/temporary-catalogue-export.yml'
+      - '.brochure-temp/fetch_catalog.py'
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch public catalogue and pictures
+        run: python3 .brochure-temp/fetch_catalog.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-public-images
+          path: catalogue-export/
+          retention-days: 1
