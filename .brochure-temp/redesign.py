@@ -93,14 +93,14 @@ for idx,p in enumerate(products,1):
  withpics=[v for v in variants if v.get('_file')]
  if withpics:sections.append(('OPTIONS & COLOURS',[(v['_file'],v.get('color','Option')) for v in withpics]))
  for heading,items in sections:
-  for start in range(0,len(items),6):
+  for start in range(0,len(items),4):
    begin(category);text(M,H-77,f'{idx:02d}  /  {heading}','SB',8,GOLD)
    titlefit(name,M,H-103,W-2*M,17)
-   cw=(W-2*M-12)/2;ch=183;top=H-135
-   for j,(file,caption) in enumerate(items[start:start+6]):
-    col=j%2;row=j//2;x=M+col*(cw+12);y=top-(row+1)*ch-row*9
-    ok=fit(file,x,y+23,cw,158)
-    rect(x,y,cw,23,colors.HexColor('#f0ebe4'))
+   cw=(W-2*M-12)/2;ch=258;top=H-135
+   for j,(file,caption) in enumerate(items[start:start+4]):
+    col=j%2;row=j//2;x=M+col*(cw+12);y=top-(row+1)*ch-row*12
+    ok=fit(file,x,y+25,cw,230)
+    rect(x,y,cw,25,colors.HexColor('#f0ebe4'))
     text(x+9,y+7,caption if ok else caption+' — unavailable','SB',7.5,DARK)
    end()
 
