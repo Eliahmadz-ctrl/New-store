@@ -15,6 +15,7 @@ import {
 import { galleryWithExamples } from "../lib/media";
 import { ApiError } from "../lib/blobsClient";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
+import { useStorefrontMotion } from "../lib/useStorefrontMotion";
 
 function K(n: number) {
   return `K${n.toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -146,6 +147,8 @@ export default function StoreFront({
   const retryKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const [deliveryLocationId, setDeliveryLocationId] = useState("pickup-kitwe");
   const shopRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const productGridRef = useRef<HTMLDivElement>(null);
   const ownerClicks = useRef(0);
   const ownerClickTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(ownerClickTimer.current), []);
@@ -185,6 +188,8 @@ export default function StoreFront({
       return catMatch && searchMatch;
     });
   }, [activeCat, search, storefrontProducts]);
+
+  useStorefrontMotion(!selectedProduct, heroRef, productGridRef, filtered);
 
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
   const cartTotal = cart.reduce((s, i) => s + i.qty * i.product.unitPrice, 0);
@@ -420,14 +425,14 @@ export default function StoreFront({
       </header>
 
       {/* HERO */}
-      <section className="relative overflow-hidden bg-[#1a1a1a] text-white">
+      <section ref={heroRef} className="relative overflow-hidden bg-[#1a1a1a] text-white">
         <div className="absolute inset-0"><img src={settings.heroImage} alt="" className="w-full h-full object-cover opacity-40" /></div>
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-24 sm:py-32 lg:py-44">
           <div className="max-w-2xl">
-            <p className="text-sm font-medium tracking-[0.3em] uppercase mb-4 sm:mb-6" style={{ color: accent }}>{settings.tagline}</p>
-            <h1 className="text-4xl sm:text-5xl lg:text-7xl font-light leading-[0.95] tracking-tight">{settings.heroTitle}</h1>
-            <p className="mt-6 text-lg sm:text-xl text-white/60 max-w-lg leading-relaxed">{settings.heroSubtitle}</p>
-            <div className="mt-8 flex flex-wrap gap-4">
+            <p data-hero-reveal className="text-sm font-medium tracking-[0.3em] uppercase mb-4 sm:mb-6" style={{ color: accent }}>{settings.tagline}</p>
+            <h1 data-hero-reveal className="text-4xl sm:text-5xl lg:text-7xl font-light leading-[0.95] tracking-tight">{settings.heroTitle}</h1>
+            <p data-hero-reveal className="mt-6 text-lg sm:text-xl text-white/60 max-w-lg leading-relaxed">{settings.heroSubtitle}</p>
+            <div data-hero-reveal className="mt-8 flex flex-wrap gap-4">
               <a href="#shop" className="inline-flex items-center px-8 py-4 text-white text-sm font-semibold tracking-wider uppercase rounded-full" style={{ backgroundColor: accent }}>Shop Now</a>
               <a href="#about" className="inline-flex items-center px-8 py-4 border border-white/25 text-white text-sm font-semibold tracking-wider uppercase rounded-full hover:bg-white/10 transition-colors">Our Story</a>
             </div>
@@ -453,12 +458,12 @@ export default function StoreFront({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+        <div ref={productGridRef} className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
           {filtered.map((product) => {
             const stock = totalStock(product);
             const vars = getVariants(product);
             return (
-              <div key={product.id} className="group bg-white rounded-2xl sm:rounded-3xl overflow-hidden border border-gray-100 hover:shadow-xl hover:shadow-black/5 transition-all duration-300 cursor-pointer" onClick={() => openProduct(product)}>
+              <div key={product.id} data-product-card className="group bg-white rounded-2xl sm:rounded-3xl overflow-hidden border border-gray-100 hover:shadow-xl hover:shadow-black/5 transition-all duration-300 cursor-pointer" onClick={() => openProduct(product)}>
                 <div className="relative aspect-square overflow-hidden bg-gray-100">
                   <ProductPhoto src={product.image} alt={product.name} />
                   {product.badge && <span className="absolute top-3 left-3 px-3 py-1 text-white text-[10px] sm:text-xs font-bold uppercase tracking-wider rounded-full" style={{ backgroundColor: accent }}>{product.badge}</span>}
