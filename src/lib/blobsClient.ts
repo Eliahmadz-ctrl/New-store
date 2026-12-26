@@ -10,13 +10,26 @@ async function request(path: string, init?: RequestInit): Promise<any> {
   }
   return res.json();
 }
-export async function loadAllBlobs(owner = false) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
-  try { return await request(owner ? "load-data?view=owner" : "load-data?view=public", { cache: "no-store", signal: controller.signal }); }
-  finally { clearTimeout(timeout); }
+// AbortSignal.timeout is missing in some browsers. Calling it during initial
+// rendering used to throw synchronously and could leave a blank page. Keep a
+// timeout even on older browsers without AbortController.
+async function timedRead(path: string) {
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      controller?.abort();
+      reject(new Error("Request timed out"));
+    }, 10000);
+  });
+  try {
+    return await Promise.race([request(path, { cache: "no-store", ...(controller ? { signal: controller.signal } : {}) }), deadline]);
+  } finally { if (timeout) clearTimeout(timeout); }
 }
-export const getSession = () => request("owner-session", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+export async function loadAllBlobs(owner = false) {
+  return timedRead(owner ? "load-data?view=owner" : "load-data?view=public");
+}
+export const getSession = () => timedRead("owner-session");
 export const login = (password: string) => request("owner-session", { method: "POST", body: JSON.stringify({ password }) });
 export const logout = () => request("owner-session", { method: "DELETE" });
 export const createOrder = (order: unknown) => request("orders", { method: "POST", body: JSON.stringify(order) });

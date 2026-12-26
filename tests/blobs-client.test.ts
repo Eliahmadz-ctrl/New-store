@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, createOrder, loadAllBlobs } from '../src/lib/blobsClient';
+import { ApiError, createOrder, getSession, loadAllBlobs } from '../src/lib/blobsClient';
 
 test('catalogue reload bypasses cache and order conflicts preserve HTTP status', async () => {
   const original = globalThis.fetch;
@@ -17,6 +17,23 @@ test('catalogue reload bypasses cache and order conflicts preserve HTTP status',
     assert.ok(calls[0].init?.signal);
     await assert.rejects(createOrder({}), error => error instanceof ApiError && error.status === 409);
   } finally { globalThis.fetch = original; }
+});
+
+test('session and catalog reads work on browsers without AbortSignal.timeout or AbortController', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalTimeout = AbortSignal.timeout;
+  const originalController = globalThis.AbortController;
+  globalThis.fetch = (async (url: string | URL | Request) => Response.json(String(url).includes('owner-session') ? { authenticated: false } : { products: [] })) as typeof fetch;
+  try {
+    Object.defineProperty(AbortSignal, 'timeout', { value: undefined, configurable: true, writable: true });
+    assert.deepEqual(await getSession(), { authenticated: false });
+    Object.assign(globalThis, { AbortController: undefined });
+    assert.deepEqual(await getSession(), { authenticated: false });
+    assert.deepEqual(await loadAllBlobs(), { products: [] });
+  } finally {
+    Object.defineProperty(AbortSignal, 'timeout', { value: originalTimeout, configurable: true, writable: true });
+    Object.assign(globalThis, { fetch: originalFetch, AbortController: originalController });
+  }
 });
 
 test('flushing a save waits for the in-flight request instead of posting it twice', async () => {
