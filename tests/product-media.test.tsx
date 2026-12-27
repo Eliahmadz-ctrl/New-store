@@ -65,6 +65,7 @@ test("owner can save product and phone galleries and shoppers can open them", as
     assert.deepEqual(savedPhone?.gallery, [{ type: "image", url: "https://example.com/phone.jpg" }]);
     cleanup();
     const shop = render(<StoreFront products={[savedProduct!]} iPhones={[savedPhone!]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} />);
+    assert.equal(shop.getByRole("img", { name: savedProduct!.name }).getAttribute("loading"), "lazy");
     fireEvent.click(shop.getAllByRole("button", { name: "View details" })[0]);
     assert.equal(dom.window.location.hash, `#product/${savedProduct!.id}`);
     assert.equal(shop.queryByRole("dialog"), null);

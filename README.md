@@ -45,7 +45,7 @@ Customers can open a dedicated product details page to see its description, addi
 
 ### Initial storefront snapshot
 
-Production builds capture the public storefront from `https://new-store-omega.vercel.app/api/load-data` and embed only public catalog, settings, and delivery fields as the initial preview. Live shared data replaces it after loading; ordering stays disabled until that succeeds. A production build fails if the public snapshot cannot be fetched, rather than publishing an old or empty preview. Non-production builds use the local starter data. Owner records and costs are not included in the snapshot, and it is not used by the dashboard reset action or written back to shared storage.
+Production builds capture the public storefront from `https://new-store-omega.vercel.app/api/load-data` and embed only public catalog, settings, and delivery fields as the initial preview. Embedded snapshot images are emitted as separate deduplicated assets instead of being bundled into the initial JavaScript; the live catalog and stored photos are not modified. Product cards load photos lazily to reduce initial requests. Live shared data replaces the snapshot after loading; ordering stays disabled until that succeeds. A production build fails if the public snapshot cannot be fetched, rather than publishing an old or empty preview. Non-production builds use the local starter data. Owner records and costs are not included in the snapshot, and it is not used by the dashboard reset action or written back to shared storage.
 
 ## Operating limits and safeguards
 

@@ -63,11 +63,11 @@ function swatchFor(name: string): string | undefined {
   return colors[name.trim().toLowerCase()];
 }
 
-function ProductPhoto({ src, alt }: { src: string; alt: string }) {
+function ProductPhoto({ src, alt, loading = "lazy" }: { src: string; alt: string; loading?: "lazy" | "eager" }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { setFailed(false); }, [src]);
   if (!src || failed) return <span className="flex h-full w-full items-center justify-center bg-[#eeeae5] p-4 text-center text-xs text-gray-500">Image unavailable</span>;
-  return <img src={src} alt={alt} onError={() => setFailed(true)} className="h-full w-full object-contain" />;
+  return <img src={src} alt={alt} loading={loading} decoding="async" onError={() => setFailed(true)} className="h-full w-full object-contain" />;
 }
 
 export default function StoreFront({
@@ -495,7 +495,7 @@ export default function StoreFront({
                 <p>From Mea Culpa tees to designer perfumes, every item in our range is hand-picked for quality and value.</p>
               </div>
             </div>
-            <div className="relative aspect-[4/5] rounded-3xl overflow-hidden"><img src={settings.aboutImage} alt="" className="w-full h-full object-cover" /></div>
+            <div className="relative aspect-[4/5] rounded-3xl overflow-hidden"><img src={settings.aboutImage} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" /></div>
           </div>
         </div>
       </section>
@@ -588,7 +588,7 @@ export default function StoreFront({
               <div className="min-w-0 lg:sticky lg:top-24">
                 <div className="relative aspect-square overflow-hidden rounded-[1.75rem] bg-[#eeeae5] shadow-[0_18px_50px_rgba(56,39,22,0.10)] sm:rounded-[2.25rem] sm:aspect-[4/3]">
                   <div ref={mediaRef} onScroll={(e) => { const el = e.currentTarget; if (el.clientWidth) setMediaIndex(Math.round(el.scrollLeft / el.clientWidth)); }} className="flex h-full overflow-x-auto snap-x snap-mandatory scrollbar-hide">
-                    <button type="button" aria-label={`View ${selectedProduct.name} photo in full`} onClick={(e) => openLightbox(0, e.currentTarget)} className="snap-start w-full flex-shrink-0 h-full cursor-zoom-in"><ProductPhoto src={modalImage} alt={selectedProduct.name} /></button>
+                    <button type="button" aria-label={`View ${selectedProduct.name} photo in full`} onClick={(e) => openLightbox(0, e.currentTarget)} className="snap-start w-full flex-shrink-0 h-full cursor-zoom-in"><ProductPhoto src={modalImage} alt={selectedProduct.name} loading="eager" /></button>
                     {displayGallery.map((media, idx) => (
                       <div key={idx} className="relative snap-start w-full flex-shrink-0 h-full overflow-hidden">
                         {media.type === "video" ? <video src={media.url} controls playsInline preload="metadata" aria-label={`${selectedProduct.name} video`} className="w-full h-full object-contain bg-[#eeeae5]" /> : <button type="button" aria-label={`View photo ${idx + 2} in full`} onClick={(e) => openLightbox(idx + 1, e.currentTarget)} className="h-full w-full cursor-zoom-in"><ProductPhoto src={media.url} alt={media.example ? `${selectedProduct.category} illustrative example, not the actual item` : `${selectedProduct.name} photo ${idx + 2}`} /></button>}
