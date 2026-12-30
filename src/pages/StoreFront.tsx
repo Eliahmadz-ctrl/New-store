@@ -13,14 +13,22 @@ import {
   variantStock,
 } from "../data";
 import { galleryWithExamples } from "../lib/media";
-import { ApiError, RequestTimeoutError } from "../lib/blobsClient";
+import { ApiError } from "../lib/blobsClient";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
+import { clearCart, clearPending, clearPendingMarker, hasPendingMarker, readCart, readPending, readReceipts, receiptFromOrder, writeCart, writePending, writePendingMarker, writeReceipts, type OrderReceipt, type PendingOrder } from "../lib/customerStorage";
 
 function K(n: number) {
   return `K${n.toLocaleString("en-ZM", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 type CartItem = { product: Product; qty: number; color: string };
+
+function ambiguousVariant(product: Product, color: string) {
+  return getVariants(product).filter(v => v.color.trim().toLowerCase() === color.trim().toLowerCase()).length !== 1;
+}
+function stored<T>(storage: "localStorage" | "sessionStorage", action: (s: Storage) => T, fallback: T): T {
+  try { return action(window[storage]); } catch { return fallback; }
+}
 
 function safeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`;
@@ -101,6 +109,35 @@ export default function StoreFront({
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartRestored, setCartRestored] = useState(false);
+  const [cartNotice, setCartNotice] = useState("");
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const ordersDialogRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!ordersOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    ordersDialogRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setOrdersOpen(false); return; }
+      if (event.key !== "Tab") return;
+      const elements = Array.from(ordersDialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]') ?? []);
+      if (!elements.length) { event.preventDefault(); return; }
+      if (event.shiftKey && (document.activeElement === elements[0] || document.activeElement === ordersDialogRef.current)) { event.preventDefault(); elements[elements.length - 1].focus(); }
+      else if (!event.shiftKey && document.activeElement === elements[elements.length - 1]) { event.preventDefault(); elements[0].focus(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); previous?.focus(); };
+  }, [ordersOpen]);
+  const [receipts, setReceipts] = useState<OrderReceipt[]>(() => stored("localStorage", readReceipts, []));
+  const [receiptStored, setReceiptStored] = useState(true);
+  const [pendingOrder, setPendingOrder] = useState<PendingOrder | null>(() => stored("sessionStorage", readPending, null));
+  const [pendingStored, setPendingStored] = useState(true);
+  const [orphanPending, setOrphanPending] = useState(() => stored("localStorage", hasPendingMarker, false) && !stored("sessionStorage", readPending, null));
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === "eliah:pending-order-marker:v1") setOrphanPending(stored("localStorage", hasPendingMarker, false) && !pendingOrder); };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [pendingOrder]);
   const cartDialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!cartOpen) return;
@@ -121,6 +158,7 @@ export default function StoreFront({
   const [mobileMenu, setMobileMenu] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedColor, setSelectedColor] = useState("Default");
+  const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
   const [mediaIndex, setMediaIndex] = useState(0);
   const mediaRef = useRef<HTMLDivElement>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -149,9 +187,10 @@ export default function StoreFront({
   const [paymentPreference, setPaymentPreference] = useState<"" | NonNullable<CustomerOrder["paymentPreference"]>>("");
   const [orderSuccess, setOrderSuccess] = useState("");
   const [orderReference, setOrderReference] = useState("");
+  const [confirmedOrder, setConfirmedOrder] = useState<CustomerOrder | null>(null);
   const [orderError, setOrderError] = useState("");
   const [orderPending, setOrderPending] = useState(false);
-  const retryKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  useEffect(() => { if (pendingOrder || orphanPending) setCartOpen(true); }, []); // resume an interrupted request on page reload
   const [deliveryLocationId, setDeliveryLocationId] = useState("pickup-kitwe");
   const shopRef = useRef<HTMLElement>(null);
   const ownerClicks = useRef(0);
@@ -163,13 +202,38 @@ export default function StoreFront({
     return [...editableProducts, ...iPhones.map(phoneProductFromIPhone)];
   }, [iPhones, products]);
 
+  // Restore only against the current live catalog; never silently reuse stale
+  // prices or claim that an unavailable selection is still purchasable.
+  useEffect(() => {
+    if (cartRestored || !orderingAvailable) return;
+    const saved = stored("localStorage", readCart, []);
+    let changed = false;
+    const restored = saved.flatMap(item => {
+      const product = storefrontProducts.find(p => p.id === item.id);
+      const available = product && !ambiguousVariant(product, item.color) ? Math.min(100, variantStock(product, item.color)) : 0;
+      if (!product || available <= 0) { changed = true; return []; }
+      const qty = Math.min(item.qty, available);
+      if (qty !== item.qty || (item.unitPrice !== undefined && item.unitPrice !== product.unitPrice)) changed = true;
+      return [{ product, color: item.color, qty }];
+    });
+    if (saved.length) setCart(restored);
+    if (changed) setCartNotice("Some saved bag items are unavailable or have changed. Please review your bag before ordering.");
+    setCartRestored(true);
+  }, [cartRestored, orderingAvailable, storefrontProducts]);
+  useEffect(() => {
+    if (!cartRestored) return;
+    if (orderSuccess) { stored("localStorage", s => { clearCart(s); return true; }, false); return; }
+    const ok = stored("localStorage", s => writeCart(s, cart.map(({ product, color, qty }) => ({ id: product.id, color, qty, unitPrice: product.unitPrice }))), false);
+    if (!ok && cart.length) setCartNotice("Your bag could not be saved on this device and may disappear if you reload.");
+  }, [cart, cartRestored, orderSuccess]);
+
   useEffect(() => {
     function syncProductFromAddress() {
       if (!window.location.hash.startsWith("#product/")) { setLightboxIndex(null); setSelectedProduct(null); return; }
       let id: string;
       try { id = decodeURIComponent(window.location.hash.slice("#product/".length)); } catch { return; }
       const product = storefrontProducts.find(item => item.id === id);
-      if (product) { setSelectedProduct(product); setSelectedColor(getVariants(product)[0].color); setMediaIndex(0); }
+      if (product) { setSelectedProduct(product); setSelectedColor(getVariants(product)[0].color); setSelectedVariantIndex(0); setMediaIndex(0); }
       else setSelectedProduct(null);
     }
     syncProductFromAddress();
@@ -205,20 +269,29 @@ export default function StoreFront({
   const instagramHref = socialUrl("instagram", settings.instagram);
   const facebookHref = socialUrl("facebook", settings.facebook);
   function buildOrderMessage() {
-    const items = cart.map((item) => `• ${item.qty} x ${item.product.name} (${item.color}) — ${K(item.product.unitPrice * item.qty)}`).join("\n");
+    const current = orderSuccess && confirmedOrder ? confirmedOrder : null;
+    const messageItems = current?.items ?? cart.map(item => ({ name: item.product.name, color: item.color, qty: item.qty, price: item.product.unitPrice }));
+    const items = messageItems.map(item => `• ${item.qty} x ${item.name} (${item.color}) — ${K(item.price * item.qty)}`).join("\n");
+    const fee = current?.deliveryFee ?? deliveryFee;
+    const preference = current?.paymentPreference ?? paymentPreference;
+    const name = current?.customerName ?? customerName.trim();
+    const phone = current?.phone ?? customerPhone.trim();
+    const email = current?.email ?? customerEmail.trim();
+    const note = current?.note ?? orderNote.trim();
+    const subtotal = messageItems.reduce((sum, item) => sum + item.price * item.qty, 0);
     return encodeURIComponent(
       `*New Order for ${settings.businessName}*\n\n` +
       `${orderSuccess && orderReference ? `*Order reference:* ${orderReference}\n` : ""}` +
-      `*Customer:* ${customerName.trim() || "Not provided"}\n` +
-      `*Phone:* ${customerPhone.trim() || "Not provided"}\n` +
-      `*Email:* ${customerEmail.trim() || "Not provided"}\n` +
-      `*Delivery:* ${(selectedDelivery?.name ?? "Unavailable")}${deliveryFee > 0 ? ` (K${deliveryFee})` : " (Free)"}\n` +
-      `*Payment preference:* ${paymentPreference === "mobile_money" ? "Manual mobile money transfer" : paymentPreference === "on_delivery_pickup" ? "Pay on delivery or pickup" : "Not selected"}\n` +
-      `${orderNote.trim() ? `*Note:* ${orderNote.trim()}\n` : ""}\n` +
+      `*Customer:* ${name || "Not provided"}\n` +
+      `*Phone:* ${phone || "Not provided"}\n` +
+      `*Email:* ${email || "Not provided"}\n` +
+      `*Delivery:* ${current?.deliveryLocationName ?? selectedDelivery?.name ?? "Unavailable"}${fee > 0 ? ` (K${fee})` : " (Free)"}\n` +
+      `*Payment preference:* ${preference === "mobile_money" ? "Manual mobile money transfer" : preference === "on_delivery_pickup" ? "Pay on delivery or pickup" : "Not selected"}\n` +
+      `${note ? `*Note:* ${note}\n` : ""}\n` +
       `*Items:*\n${items}\n\n` +
-      `*Subtotal:* ${K(cartTotal)}\n` +
-      `${deliveryFee > 0 ? `*Delivery:* K${deliveryFee}\n` : ""}` +
-      `*Grand Total:* ${K(grandTotal)}`
+      `*Subtotal:* ${K(subtotal)}\n` +
+      `${fee > 0 ? `*Delivery:* K${fee}\n` : ""}` +
+      `*Grand Total:* ${K(current?.total ?? grandTotal)}`
     );
   }
 
@@ -228,9 +301,11 @@ export default function StoreFront({
   const smsUrl = `sms:${settings.phone.replace(/\s/g, "")}?body=${buildOrderMessage()}`;
 
   function addToCart(product: Product, color: string) {
-    if (!orderingAvailable || orderPending) return;
+    if (!orderingAvailable || orderPending || pendingOrder || orphanPending || ambiguousVariant(product, color)) return;
+    const startFresh = !!orderSuccess;
     setOrderSuccess("");
-    setCart((prev) => {
+    setCart((previous) => {
+      const prev = startFresh ? [] : previous;
       const existing = prev.find((i) => i.product.id === product.id && i.color === color);
       const limit = Math.min(100, variantStock(product, color));
       if (limit <= (existing?.qty ?? 0)) return prev;
@@ -264,6 +339,7 @@ export default function StoreFront({
     mediaRef.current?.scrollTo({ left: 0 });
     setSelectedProduct(product);
     setSelectedColor(getVariants(product)[0].color);
+    setSelectedVariantIndex(0);
     window.history.pushState(null, "", `#product/${encodeURIComponent(product.id)}`);
     window.scrollTo({ top: 0 });
   }
@@ -276,7 +352,7 @@ export default function StoreFront({
   }
 
   async function submitOrder() {
-    if (!orderingAvailable || !cart.length || orderSuccess || orderPending) return;
+    if (!orderingAvailable || !cart.length || orderSuccess || orderPending || pendingOrder || orphanPending) return;
     if (!selectedDelivery) { setOrderError("No delivery options are available. Please contact the store."); return; }
     if (!customerName.trim() || !customerPhone.trim()) { setOrderError("Please provide your name and phone number."); return; }
     if (!paymentPreference) { setOrderError("Please choose a payment preference."); return; }
@@ -303,29 +379,60 @@ export default function StoreFront({
         price: item.product.unitPrice,
       })),
     };
+    const pending = { order, key: crypto.randomUUID(), startedAt: Date.now() };
+    setPendingOrder(pending);
+    setPendingStored(stored("sessionStorage", storage => writePending(storage, pending), false));
+    stored("localStorage", writePendingMarker, false);
+    await sendOrder(pending, false);
+  }
+
+  async function sendOrder(pending: PendingOrder, retry: boolean) {
+    // Retry keys expire on the server after seven days. Refuse old retries;
+    // sending them after expiry could create a second order.
+    const age = Date.now() - pending.startedAt;
+    if (retry && (age < 0 || age >= 6 * 24 * 60 * 60 * 1000)) { setOrderError("This request is too old to retry safely. Please contact the store before ordering again."); return; }
+    setOrderError(""); setOrderPending(true);
     try {
-      const fingerprint = JSON.stringify([order.customerName, order.phone, order.email, order.note, order.deliveryLocationId, order.deliveryFee, order.items.map(item => [item.id, item.color, item.qty, item.price]), order.paymentPreference]);
-      if (!retryKey.current || retryKey.current.fingerprint !== fingerprint) retryKey.current = { fingerprint, key: crypto.randomUUID() };
-      const result = await onCreateOrder({ ...order, idempotencyKey: retryKey.current.key });
-      setOrderReference(result?.orderId || "");
-      retryKey.current = null;
+      const result = await onCreateOrder({ ...pending.order, idempotencyKey: pending.key });
+      const reference = result?.orderId || "";
+      const receipt = receiptFromOrder(pending.order, reference);
+      const existing = [...receipts, ...stored("localStorage", readReceipts, [])];
+      const seen = new Set<string>();
+      const next = [receipt, ...existing].filter(item => {
+        const key = item.reference || JSON.stringify(item);
+        if (seen.has(key)) return false;
+        seen.add(key); return true;
+      });
+      setReceipts(next);
+      setReceiptStored(stored("localStorage", storage => writeReceipts(storage, next), false));
+      setOrderReference(reference);
+      setConfirmedOrder(pending.order);
+      stored("sessionStorage", storage => { clearPending(storage); return true; }, false);
+      stored("localStorage", storage => { clearPendingMarker(storage); return true; }, false);
+      stored("localStorage", storage => { clearCart(storage); return true; }, false);
+      setPendingOrder(null);
       setOrderSuccess("Order sent! This is an order request, not a payment. Stock is not reserved; the owner will confirm availability.");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && onRefreshCatalog) {
+      // A retry may refer to an already accepted order; even a later rejection
+      // cannot prove the earlier request failed. Keep its original retry key.
+      if (!retry && err instanceof ApiError && err.status === 409 && onRefreshCatalog) {
+        stored("sessionStorage", storage => { clearPending(storage); return true; }, false);
+        stored("localStorage", storage => { clearPendingMarker(storage); return true; }, false);
+        setPendingOrder(null);
         try {
           const latest = await onRefreshCatalog();
           const available = [...latest.products.filter(p => p.id !== LEGACY_IPHONE_PRODUCT_ID), ...latest.iPhones.map(phoneProductFromIPhone)];
           let changed = false;
           const updated = cart.flatMap(item => {
             const product = available.find(p => p.id === item.product.id);
-            const stock = product ? Math.min(100, variantStock(product, item.color)) : 0;
+            const stock = product && !ambiguousVariant(product, item.color) ? Math.min(100, variantStock(product, item.color)) : 0;
             if (!product || stock <= 0) { changed = true; return []; }
             const qty = Math.min(item.qty, stock);
             if (qty !== item.qty || product.unitPrice !== item.product.unitPrice || product.name !== item.product.name) changed = true;
             return [{ ...item, product, qty }];
           });
-          const delivery = latest.deliveryLocations.find(location => location.id === selectedDelivery.id);
-          if (!delivery || delivery.fee !== selectedDelivery.fee || delivery.name !== selectedDelivery.name) changed = true;
+          const delivery = latest.deliveryLocations.find(location => location.id === pending.order.deliveryLocationId);
+          if (!delivery || delivery.fee !== pending.order.deliveryFee || delivery.name !== pending.order.deliveryLocationName) changed = true;
           if (!delivery) setDeliveryLocationId(latest.deliveryLocations[0]?.id ?? "");
           setCart(updated);
           setOrderError(changed
@@ -334,17 +441,22 @@ export default function StoreFront({
         } catch {
           setOrderError("We could not check the latest availability. Your cart is still here; please try again or contact the store.");
         }
-      } else if (err instanceof RequestTimeoutError || !(err instanceof ApiError)) {
-        setOrderError("We could not confirm whether your order was received. Retry without changing the details, or contact the store before placing another order.");
-      } else setOrderError(err.message);
-    }
-    finally { setOrderPending(false); }
+      } else if (!retry && err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        stored("sessionStorage", storage => { clearPending(storage); return true; }, false);
+        stored("localStorage", storage => { clearPendingMarker(storage); return true; }, false);
+        setPendingOrder(null);
+        setOrderError(err.message);
+      } else {
+        setOrderError("We could not confirm whether your order was received. Retry this same request or contact the store before placing another order.");
+      }
+    } finally { setOrderPending(false); }
   }
 
   function startAnotherOrder() {
     setCart([]);
     setOrderSuccess("");
     setOrderReference("");
+    setConfirmedOrder(null);
     setOrderError("");
     setCustomerName("");
     setCustomerPhone("");
@@ -373,7 +485,7 @@ export default function StoreFront({
   const gallery = selectedProduct ? galleryWithExamples(selectedProduct.gallery, selectedProduct.galleryCustomized, selectedProduct.category) : [];
   const displayGallery = gallery;
   const selectedVariants = selectedProduct ? getVariants(selectedProduct) : [];
-  const selectedVariant = selectedVariants.find((v) => v.color === selectedColor);
+  const selectedVariant = selectedVariants[selectedVariantIndex]?.color === selectedColor ? selectedVariants[selectedVariantIndex] : selectedVariants.find(v => v.color === selectedColor);
   const modalImage = selectedProduct
     ? selectedVariant?.image || variantImage(selectedProduct, selectedColor)
     : "";
@@ -394,6 +506,7 @@ export default function StoreFront({
   }
 
   const colorStock = selectedProduct ? variantStock(selectedProduct, selectedColor) : 0;
+  const selectedAmbiguous = selectedProduct ? ambiguousVariant(selectedProduct, selectedColor) : false;
   const cartQtyForColor = selectedProduct
     ? cart.find((i) => i.product.id === selectedProduct.id && i.color === selectedColor)?.qty ?? 0
     : 0;
@@ -415,6 +528,7 @@ export default function StoreFront({
               <a href="#contact" className="hover:text-[#1a1a1a] transition-colors">Contact</a>
             </nav>
             <div className="flex items-center gap-3">
+              <button type="button" onClick={() => setOrdersOpen(true)} className="text-xs font-bold text-gray-700 sm:text-sm">My orders</button>
               <button aria-label="Open cart" onClick={() => setCartOpen(true)} className="relative p-2 hover:bg-gray-100 rounded-full transition-colors">
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007ZM8.625 10.5a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.5 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" /></svg>
                 {cartCount > 0 && <span className="absolute -top-1 -right-1 w-5 h-5 text-white text-[10px] font-bold flex items-center justify-center rounded-full" style={{ backgroundColor: accent }}>{cartCount}</span>}
@@ -492,7 +606,7 @@ export default function StoreFront({
                   <button type="button" onClick={(e) => { e.stopPropagation(); openProduct(product); }} className="mt-2 text-xs font-semibold underline text-gray-500">View details</button>
                   <div className="mt-2 flex items-center justify-between">
                     <span className="text-base sm:text-lg font-bold text-[#1a1a1a]">{K(product.unitPrice)}</span>
-                    <button aria-label={`Add ${product.name} to cart`} disabled={!orderingAvailable || orderPending || Math.min(100, variantStock(product, vars[0].color)) <= (cart.find(i => i.product.id === product.id && i.color === vars[0].color)?.qty ?? 0)} onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="disabled:opacity-40 w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
+                    <button aria-label={`Add ${product.name} to cart`} disabled={!orderingAvailable || orderPending || !!pendingOrder || orphanPending || ambiguousVariant(product, vars[0].color) || Math.min(100, variantStock(product, vars[0].color)) <= (cart.find(i => i.product.id === product.id && i.color === vars[0].color)?.qty ?? 0)} onClick={(e) => { e.stopPropagation(); addToCart(product, vars[0].color); }} className="disabled:opacity-40 w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center bg-[#1a1a1a] text-white rounded-full hover:opacity-80 transition-colors">
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
                     </button>
                   </div>
@@ -600,7 +714,7 @@ export default function StoreFront({
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-8 sm:py-4">
               <button type="button" onClick={closeProduct} className="group flex items-center gap-2 rounded-full border border-[#e8e1d8] bg-white px-3 py-2.5 text-xs font-semibold transition hover:border-[#b08d57] hover:bg-[#faf5ef] sm:px-5 sm:text-sm"><span aria-hidden="true" className="text-base transition-transform group-hover:-translate-x-1">←</span> Back to shop</button>
               <span className="hidden text-sm font-light tracking-[0.24em] sm:block">{settings.businessName.toUpperCase()}</span>
-              <button type="button" onClick={() => setCartOpen(true)} className="rounded-full bg-[#1a1a1a] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5c4a38] sm:text-sm">Bag ({cartCount})</button>
+              <div className="flex items-center gap-3"><button type="button" onClick={() => setOrdersOpen(true)} className="text-xs font-bold">My orders</button><button type="button" onClick={() => setCartOpen(true)} className="rounded-full bg-[#1a1a1a] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#5c4a38] sm:text-sm">Bag ({cartCount})</button></div>
             </div>
           </div>
           <div className="detail-entrance mx-auto max-w-7xl px-4 pb-20 pt-6 sm:px-8 sm:pt-9">
@@ -641,18 +755,20 @@ export default function StoreFront({
                 {(selectedProduct.details ?? starterProductDetails(selectedProduct)) && <section className="mt-7 rounded-2xl border border-[#eee6dc] bg-[#fbf8f3] p-5"><div className="flex items-center gap-3"><span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg" style={{ color: accent }}>✦</span><h2 className="text-xs font-bold uppercase tracking-[0.14em]">Product information</h2></div><p className="mt-3 text-sm leading-relaxed text-[#736d67] whitespace-pre-line">{selectedProduct.details ?? starterProductDetails(selectedProduct)}</p></section>}
                 <div className="mt-8">
                   <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-xs font-bold uppercase tracking-[0.16em] text-[#49413a]">Choose an option &amp; view stock</h2><span className="text-xs font-semibold" style={{ color: accent }}>{selectedColor}</span></div>
-                  <div className="grid gap-2 sm:grid-cols-2">{selectedVariants.map((variant) => {
-                    const active = selectedColor === variant.color;
+                  <div className="grid gap-2 sm:grid-cols-2">{selectedVariants.map((variant, variantIndex) => {
+                    const active = selectedColor === variant.color && selectedVariantIndex === variantIndex;
                     const inCart = cart.find((i) => i.product.id === selectedProduct.id && i.color === variant.color)?.qty ?? 0;
                     const swatch = swatchFor(variant.color);
-                    return <button key={variant.color} type="button" onClick={() => setSelectedColor(variant.color)} aria-pressed={active} className={`flex min-h-14 items-center justify-between gap-2 rounded-2xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] ${active ? "border-[#b08d57] bg-[#faf5ed] shadow-sm" : "border-[#eeeae4] bg-white hover:border-[#d8c6ad]"}`}>
+                    return <button key={`${variant.color}-${variantIndex}`} type="button" onClick={() => { setSelectedColor(variant.color); setSelectedVariantIndex(variantIndex); goToMedia(0); }} aria-pressed={active} className={`flex min-h-14 items-center justify-between gap-2 rounded-2xl border p-3 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] ${active ? "border-[#b08d57] bg-[#faf5ed] shadow-sm" : "border-[#eeeae4] bg-white hover:border-[#d8c6ad]"}`}>
                       <span className="flex min-w-0 items-center gap-2.5 text-sm font-bold">{variant.image ? <img src={variant.image} alt="" className="h-9 w-9 rounded-xl bg-[#eeeae5] object-contain" /> : swatch ? <span aria-hidden="true" className="h-5 w-5 flex-shrink-0 rounded-full border border-black/10 shadow-sm" style={{ backgroundColor: swatch }} /> : <span aria-hidden="true" className="h-2 w-2 flex-shrink-0 rounded-full bg-[#c9b499]" />}{variant.color}</span>
                       <span className={`shrink-0 text-[11px] font-semibold ${variant.stock > 0 ? "text-green-700" : "text-red-600"}`}>{variant.stock} left{inCart ? ` · ${inCart} in bag` : ""}</span>
                     </button>;
                   })}</div>
                 </div>
-                <div className="mt-6 flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{selectedColor}</span><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${colorStock > 0 ? "bg-[#edf6ee] text-green-700" : "bg-red-50 text-red-600"}`}>{colorStock > 0 ? `${colorStock} available` : "Out of stock"}{cartQtyForColor > 0 ? ` (${cartQtyForColor} in bag)` : ""}</span></div>
-                <button disabled={!orderingAvailable || orderPending || Math.min(100, colorStock) <= cartQtyForColor} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{!orderingAvailable ? (loadingShared ? "Updating availability…" : "Ordering unavailable") : colorStock <= 0 ? "Out of stock" : cartQtyForColor >= Math.min(100, colorStock) ? "Maximum available in cart" : `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}`}</button>
+                <div className="mt-6 flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{selectedColor}</span><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${colorStock > 0 ? "bg-[#edf6ee] text-green-700" : "bg-red-50 text-red-600"}`}>{selectedAmbiguous ? "Contact for availability" : colorStock > 0 ? `${colorStock} available` : "Out of stock"}{cartQtyForColor > 0 ? ` (${cartQtyForColor} in bag)` : ""}</span></div>
+                {selectedAmbiguous && <p role="status" className="mt-3 text-sm text-amber-800">This option needs clarification before ordering. Please contact the store.</p>}
+                <button disabled={!orderingAvailable || orderPending || !!pendingOrder || orphanPending || selectedAmbiguous || Math.min(100, colorStock) <= cartQtyForColor} onClick={() => addToCart(selectedProduct, selectedColor)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-4 font-semibold text-white shadow-lg shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[#51402f] hover:shadow-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b08d57] disabled:translate-y-0 disabled:bg-gray-300 disabled:shadow-none">{!orderingAvailable ? (loadingShared ? "Updating availability…" : "Ordering unavailable") : selectedAmbiguous ? "Contact us about this option" : (pendingOrder || orphanPending) ? "Resolve your previous order first" : colorStock <= 0 ? "Out of stock" : cartQtyForColor >= Math.min(100, colorStock) ? "Maximum available in cart" : `Add ${selectedColor} to Cart — ${K(selectedProduct.unitPrice)}`}</button>
+                {cartCount > 0 && <button type="button" onClick={() => setCartOpen(true)} className="mt-3 w-full rounded-full border border-[#d8c6ad] px-4 py-3 text-sm font-semibold">View bag ({cartCount})</button>}
                 <div className="mt-6 flex gap-4 border-t border-[#f0ece6] pt-6 text-sm text-gray-600"><span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f5ede2] text-lg" style={{ color: accent }}>↗</span><div><h2 className="font-bold text-[#3a332c]">Ordering &amp; delivery</h2><p className="mt-1 leading-relaxed text-[#807970]">Choose your delivery location at checkout to see the applicable fee. Questions? <a className="font-semibold underline underline-offset-2" style={{ color: accent }} href={`https://wa.me/${cleanWhatsapp}`} target="_blank" rel="noreferrer">Contact us on WhatsApp</a>.</p></div></div>
               </div>
             </div>
@@ -661,19 +777,49 @@ export default function StoreFront({
         </main>
       )}
 
+      {ordersOpen && <div className="fixed inset-0 z-[70] flex justify-end bg-black/40" onClick={() => setOrdersOpen(false)}>
+        <section ref={ordersDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="My orders" className="h-full w-full overflow-y-auto bg-white p-5 sm:max-w-md" onClick={event => event.stopPropagation()}>
+          <div className="flex items-center justify-between"><h2 className="text-xl font-bold">My orders</h2><button type="button" onClick={() => setOrdersOpen(false)} aria-label="Close my orders" className="rounded-full border px-4 py-2">Close</button></div>
+          <p className="mt-3 text-sm text-gray-600">Receipts are stored only in this browser on this device and address. They can be cleared by the browser and do not show live order status. Contact the store for updates.</p>
+          {receipts.length === 0 ? <p className="mt-8 text-sm text-gray-600">No saved receipts on this browser yet.</p> : <div className="mt-5 space-y-4">{receipts.map((receipt, index) => <article key={`${receipt.reference}-${index}`} className="rounded-2xl border border-gray-200 p-4">
+            <p className="font-bold">Order request sent</p><p className="mt-1 break-all text-sm">{receipt.reference ? `Reference: ${receipt.reference}` : "Reference unavailable — contact the store."}</p>
+            <p className="mt-1 text-xs text-gray-500">{new Date(receipt.createdAt).toLocaleString()}</p>
+            <ul className="mt-3 space-y-1 text-sm">{receipt.items.map((item, i) => <li key={i}>{item.qty} × {item.name} · {item.color} — {K(item.price * item.qty)}</li>)}</ul>
+            <p className="mt-3 text-sm">Delivery: {K(receipt.deliveryFee)}</p><p className="mt-1 font-bold">Total: {K(receipt.total)}</p>
+            <p className="mt-2 text-xs text-gray-600">Not a payment confirmation. Stock is not reserved.</p>
+            <a href={`https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent(`Hello, I would like an update on my order${receipt.reference ? ` ${receipt.reference}` : ""}.`)}`} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold underline">Ask the store about this order</a>
+            <button type="button" onClick={() => { if (!window.confirm("Remove this local receipt? This does not cancel the order.")) return; const next = receipts.filter((_, i) => i !== index); setReceipts(next); if (!stored("localStorage", storage => writeReceipts(storage, next), false)) setReceiptStored(false); }} className="mt-4 block text-xs text-gray-600 underline">Remove this receipt from this browser</button>
+          </article>)}</div>}
+        </section>
+      </div>}
+
       {/* CART DRAWER */}
       {cartOpen && (
         <div className="fixed inset-0 z-[60] flex justify-end bg-black/40 backdrop-blur-sm" onClick={() => setCartOpen(false)}>
           <div ref={cartDialogRef} role="dialog" aria-modal="true" aria-label="Your cart" tabIndex={-1} className="bg-white w-full sm:w-[420px] h-full flex flex-col" onClick={(e) => e.stopPropagation()}>
             {/* Fixed header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 shrink-0">
-              <h2 className="text-lg font-semibold">Your Cart ({cartCount})</h2>
+              <div><h2 className="text-lg font-semibold">Your Cart ({cartCount})</h2><p className="text-xs text-gray-500">Saved on this browser when available · availability confirmed at checkout</p></div>
               <button aria-label="Close cart" onClick={() => setCartOpen(false)} className="p-2 hover:bg-gray-100 rounded-full"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" /></svg></button>
             </div>
 
             {/* Scrollable body — items + checkout together */}
             <div className="flex-1 overflow-y-auto px-5 py-4">
-              {cart.length === 0 ? (
+              {cartNotice && <p role="status" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{cartNotice}</p>}
+              {orphanPending && !pendingOrder ? <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                <h3 className="font-bold">Previous order outcome not confirmed</h3>
+                <p className="mt-2">An earlier order request may have reached the store, but its retry details are no longer available in this tab. Contact the store before placing another order to avoid a duplicate.</p>
+                <a href={`https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent("Hello, please help me check whether my earlier order request was received.")}`} target="_blank" rel="noreferrer" className="mt-3 block font-bold underline">Contact the store</a>
+                <button type="button" onClick={() => { if (window.confirm("Only clear this warning after the store confirms what happened. Placing another order could create a duplicate. Continue?")) { stored("localStorage", storage => { clearPendingMarker(storage); return true; }, false); setOrphanPending(false); } }} className="mt-4 text-xs underline">Clear warning after contacting the store</button>
+              </div> : pendingOrder ? <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                <h3 className="font-bold">Order outcome not confirmed</h3>
+                <p className="mt-2">Your previous request may already have reached the store. Retry the same request or contact the owner before placing another order.</p>
+                <p className="mt-2">{pendingStored ? "The request details are temporarily kept in this browser tab to allow a safe retry." : "This browser could not retain the request after a reload. Please contact the owner before placing another order."}</p>
+                {orderError && <p role="alert" className="mt-2">{orderError}</p>}
+                <button type="button" disabled={orderPending || !orderingAvailable} onClick={() => sendOrder(pendingOrder, true)} className="mt-4 w-full rounded-full bg-[#1a1a1a] px-4 py-3 font-bold text-white disabled:opacity-50">{orderPending ? "Checking your request…" : "Retry the same order request"}</button>
+                <a href={`https://wa.me/${cleanWhatsapp}?text=${encodeURIComponent("Hello, I need help checking whether my order request was received.")}`} target="_blank" rel="noreferrer" className="mt-3 block text-center font-bold underline">Contact the store</a>
+                <button type="button" disabled={orderPending} onClick={() => { if (window.confirm("Only clear this request after the store confirms what happened. Clearing it and placing another order could create a duplicate. Continue?")) { stored("sessionStorage", storage => { clearPending(storage); return true; }, false); stored("localStorage", storage => { clearPendingMarker(storage); return true; }, false); setPendingOrder(null); setOrderError(""); } }} className="mt-4 block w-full text-center text-xs underline">Clear request after contacting the store</button>
+              </div> : cart.length === 0 && !orderSuccess ? (
                 <div className="text-center py-20"><p className="text-5xl mb-4">🛒</p><p className="font-semibold text-gray-900">Cart is empty</p>{orderError && <p role="alert" className="mt-4 text-sm text-red-700">{orderError}</p>}</div>
               ) : (
                 <>
@@ -704,6 +850,7 @@ export default function StoreFront({
                     {orderSuccess ? (
                       <div className="rounded-2xl bg-green-50 p-4 text-center">
                         <p role="status" className="text-sm font-bold text-green-700">{orderSuccess}</p>
+                        <p className="mt-2 text-xs text-green-800">{receiptStored ? "A receipt is saved in My orders on this browser only. Save or screenshot your reference." : "This browser could not save your receipt. Please screenshot or write down the reference now."}</p>
                         {orderReference && <p className="mt-2 break-all text-xs font-semibold text-green-800">Order reference: {orderReference}</p>}
                         <p className="mt-2 text-xs text-green-600">Choose how to send your order details to the owner:</p>
                         <div className="mt-3 grid grid-cols-3 gap-2">
@@ -711,6 +858,7 @@ export default function StoreFront({
                           <a href={emailUrl} className="rounded-full bg-gray-200 px-3 py-3 text-xs font-bold text-gray-700 text-center">Email</a>
                           <a href={smsUrl} className="rounded-full bg-gray-200 px-3 py-3 text-xs font-bold text-gray-700 text-center">SMS</a>
                         </div>
+                        <button type="button" onClick={() => { setCartOpen(false); setOrdersOpen(true); }} className="mt-3 block w-full text-xs font-bold underline">View my orders</button>
                         <button type="button" onClick={startAnotherOrder} className="mt-4 rounded-full bg-[#1a1a1a] px-5 py-3 text-xs font-bold text-white">Start another order</button>
                       </div>
                     ) : (
@@ -745,7 +893,7 @@ export default function StoreFront({
                           <div className="flex justify-between text-sm font-bold text-gray-500"><span>Delivery Fee</span><span>{deliveryFee === 0 ? "Free" : `K${deliveryFee}`}</span></div>
                           <div className="flex justify-between text-lg font-bold border-t border-gray-200 pt-2"><span>Grand Total</span><span>{K(grandTotal)}</span></div>
                         </div>
-                        <p className="text-xs leading-relaxed text-gray-600">Submitting sends an order request; no payment is collected here. Stock is not reserved, and the owner will confirm availability.</p>
+                        <p className="text-xs leading-relaxed text-gray-600">Submitting sends an order request; no payment is collected here. Stock is not reserved, and the owner will confirm availability. To retry safely if the connection fails, your request and contact details are temporarily kept in this browser tab until confirmed or cleared.</p>
                         {orderError && <p role="alert" className="text-sm text-red-700">{orderError}</p>}
                         <button onClick={submitOrder} disabled={orderPending || !orderingAvailable} className="block w-full rounded-full py-4 text-center font-semibold text-white transition-colors disabled:opacity-50" style={{ backgroundColor: accent }}>{orderPending ? "Submitting…" : "Submit Order to Owner"}</button>
                       </>
