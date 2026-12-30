@@ -146,6 +146,7 @@ export default function StoreFront({
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [orderNote, setOrderNote] = useState("");
+  const [paymentPreference, setPaymentPreference] = useState<"" | NonNullable<CustomerOrder["paymentPreference"]>>("");
   const [orderSuccess, setOrderSuccess] = useState("");
   const [orderReference, setOrderReference] = useState("");
   const [orderError, setOrderError] = useState("");
@@ -212,6 +213,7 @@ export default function StoreFront({
       `*Phone:* ${customerPhone.trim() || "Not provided"}\n` +
       `*Email:* ${customerEmail.trim() || "Not provided"}\n` +
       `*Delivery:* ${(selectedDelivery?.name ?? "Unavailable")}${deliveryFee > 0 ? ` (K${deliveryFee})` : " (Free)"}\n` +
+      `*Payment preference:* ${paymentPreference === "mobile_money" ? "Manual mobile money transfer" : paymentPreference === "on_delivery_pickup" ? "Pay on delivery or pickup" : "Not selected"}\n` +
       `${orderNote.trim() ? `*Note:* ${orderNote.trim()}\n` : ""}\n` +
       `*Items:*\n${items}\n\n` +
       `*Subtotal:* ${K(cartTotal)}\n` +
@@ -277,6 +279,7 @@ export default function StoreFront({
     if (!orderingAvailable || !cart.length || orderSuccess || orderPending) return;
     if (!selectedDelivery) { setOrderError("No delivery options are available. Please contact the store."); return; }
     if (!customerName.trim() || !customerPhone.trim()) { setOrderError("Please provide your name and phone number."); return; }
+    if (!paymentPreference) { setOrderError("Please choose a payment preference."); return; }
     setOrderError(""); setOrderPending(true);
     const order: CustomerOrder = {
       id: safeId("order"),
@@ -291,6 +294,7 @@ export default function StoreFront({
       deliveryLocationName: (selectedDelivery?.name ?? "Unavailable"),
       deliveryLocationId: selectedDelivery.id,
       deliveryFee: deliveryFee,
+      paymentPreference,
       items: cart.map((item) => ({
         id: item.product.id,
         name: item.product.name,
@@ -300,7 +304,7 @@ export default function StoreFront({
       })),
     };
     try {
-      const fingerprint = JSON.stringify([order.customerName, order.phone, order.email, order.note, order.deliveryLocationId, order.deliveryFee, order.items.map(item => [item.id, item.color, item.qty, item.price])]);
+      const fingerprint = JSON.stringify([order.customerName, order.phone, order.email, order.note, order.deliveryLocationId, order.deliveryFee, order.items.map(item => [item.id, item.color, item.qty, item.price]), order.paymentPreference]);
       if (!retryKey.current || retryKey.current.fingerprint !== fingerprint) retryKey.current = { fingerprint, key: crypto.randomUUID() };
       const result = await onCreateOrder({ ...order, idempotencyKey: retryKey.current.key });
       setOrderReference(result?.orderId || "");
@@ -346,6 +350,7 @@ export default function StoreFront({
     setCustomerPhone("");
     setCustomerEmail("");
     setOrderNote("");
+    setPaymentPreference("");
     setCartOpen(false);
   }
 
@@ -725,6 +730,15 @@ export default function StoreFront({
                               </option>
                             ))}
                           </select>
+                        </div>
+                        <div>
+                          <label htmlFor="payment-preference" className="text-xs font-bold uppercase tracking-[0.14em] text-gray-400">Payment preference</label>
+                          <select id="payment-preference" value={paymentPreference} onChange={e => setPaymentPreference(e.target.value as typeof paymentPreference)} disabled={orderPending} className="mt-2 w-full rounded-2xl border border-gray-200 px-4 py-3 text-sm outline-none bg-white">
+                            <option value="">Choose a payment preference</option>
+                            <option value="mobile_money">Manual mobile money transfer</option>
+                            <option value="on_delivery_pickup">Pay on delivery or pickup</option>
+                          </select>
+                          <p className="mt-2 text-xs text-gray-600">The owner will confirm availability and payment arrangements. Do not send money until the owner confirms.</p>
                         </div>
                         <div className="rounded-2xl bg-gray-50 p-4 space-y-2">
                           <div className="flex justify-between text-sm font-bold text-gray-500"><span>Subtotal</span><span>{K(cartTotal)}</span></div>

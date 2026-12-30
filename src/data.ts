@@ -110,6 +110,7 @@ export type CustomerOrder = {
   deliveryLocationName: string;
   deliveryLocationId?: string;
   deliveryFee: number;
+  paymentPreference?: "mobile_money" | "on_delivery_pickup";
   notifications?: { email: "pending" | "accepted" | "failed" | "unknown" | "unconfigured"; sms: "pending" | "accepted" | "failed" | "unknown" | "unconfigured" };
 };
 

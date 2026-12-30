@@ -4,6 +4,8 @@ import { products as defaultProducts, iPhones as defaultPhones, expandDeliveryLo
 import { starterProductCosts, starterPhoneCosts } from "./_lib/starter-costs.js";
 import { initialNotificationStates } from "./_lib/notifications.js";
 import { isOwner, json } from "./_lib/security.js";
+import { postgres } from "./_lib/postgres.js";
+import { postgresBackend, readPostgresData } from "./_lib/postgres-app.js";
 
 const PUBLIC_KEYS = ["products", "iphones", "settings", "deliveryLocations"];
 const PRIVATE_KEYS = ["sales", "orders"];
@@ -18,10 +20,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.query?.view === "owner" && !owner) return json(res, 401, { error: "Owner authentication required" });
   res.setHeader("Cache-Control", "no-store");
   try {
-    const keys = owner ? [...PUBLIC_KEYS, ...PRIVATE_KEYS] : PUBLIC_KEYS;
-    const entries = await Promise.all(keys.map(async (key) => [key, await kv.get<unknown>(key)] as const));
-    const data: Record<string, unknown> = {};
-    for (const [key, value] of entries) if (value != null) data[key] = value;
+    let data: Record<string, unknown>;
+    if (postgresBackend()) data = await readPostgresData(postgres(), owner);
+    else {
+      const keys = owner ? [...PUBLIC_KEYS, ...PRIVATE_KEYS] : PUBLIC_KEYS;
+      const entries = await Promise.all(keys.map(async (key) => [key, await kv.get<unknown>(key)] as const));
+      data = {};
+      for (const [key, value] of entries) if (value != null) data[key] = value;
+    }
     if (Array.isArray(data.deliveryLocations)) data.deliveryLocations = expandDeliveryLocations(data.deliveryLocations as DeliveryLocation[]);
     if (owner && !data.products) data.products = defaultProducts.map(p => ({ ...p, ...starterProductCosts[p.id] }));
     if (owner && !data.iphones) data.iphones = defaultPhones.map(p => ({ ...p, ...starterPhoneCosts[p.id] }));

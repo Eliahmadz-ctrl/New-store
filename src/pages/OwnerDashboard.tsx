@@ -168,7 +168,7 @@ export default function OwnerDashboard({
   function addSaleItem() { const p = products.find((i) => i.id === saleProductId); if (!p) return; const q = Math.max(1, Math.round(Number(saleQty) || 1)); setSaleCart((c) => { const ex = c.find((i) => i.id === p.id); if (ex) return c.map((i) => i.id === p.id ? { ...i, qty: i.qty + q } : i); return [...c, { id: p.id, name: p.name, qty: q, price: p.unitPrice, cost: p.unitCost }]; }); setSaleQty(1); }
   function completeSale() { if (!saleCart.length) return; const s: Sale = { id: safeId("sale"), customerName: saleCustomer.trim() || "Walk-in", paymentMethod: salePayment, status: "Paid", createdAt: new Date().toISOString(), items: saleCart, discount: Math.min(saleSubtotal, Math.max(0, Number(saleDiscount) || 0)) }; setSales((c) => [s, ...c]); setSaleCart([]); setSaleDiscount(0); setSaleCustomer("Walk-in customer"); notify("Sale completed"); }
   function deleteSale(id: string) { if (!confirm("Delete sale?")) return; setSales((c) => c.filter((s) => s.id !== id)); notify("Sale deleted"); }
-  async function updateOrderStatus(id: string, status: CustomerOrder["status"]) { try { await onUpdateOrder(id, status); notify("Status updated"); } catch { notify("Could not update order. Please retry."); } }
+  async function updateOrderStatus(id: string, status: CustomerOrder["status"]) { try { await onUpdateOrder(id, status); notify("Status updated"); } catch (error) { notify(error instanceof Error ? error.message : "Could not update order. Please retry."); } }
   async function deleteOrder(id: string) { if (!confirm("Delete order?")) return; try { await onUpdateOrder(id, "delete"); notify("Order deleted"); } catch { notify("Could not delete order. Please retry."); } }
 
   function exportData() {
@@ -361,6 +361,7 @@ export default function OwnerDashboard({
                 {o.notifications && <p className="mt-3 text-xs font-semibold text-gray-500">Order alerts — Email: {o.notifications.email} · SMS: {o.notifications.sms}</p>}
                 {o.note && <p className="mt-3 rounded-2xl bg-yellow-50 p-3 text-sm font-semibold text-yellow-800">Note: {o.note}</p>}
                 <div className="mt-3 rounded-2xl bg-blue-50 p-3 text-sm font-semibold text-blue-800">Delivery: {o.deliveryLocationName} (Fee: {o.deliveryFee === 0 ? "Free" : money(o.deliveryFee, 0)})</div>
+                <p className="mt-3 text-sm font-semibold text-gray-600">Payment preference: {o.paymentPreference === "mobile_money" ? "Manual mobile money transfer" : o.paymentPreference === "on_delivery_pickup" ? "Pay on delivery or pickup" : "Not specified"} · Payment is not verified by the website.</p>
                 <div className="mt-4 flex justify-between border-t border-gray-100 pt-4"><span className="text-sm font-bold text-gray-400">Grand Total</span><span className="text-2xl font-black text-[#b08d57]">{money(o.total, 0)}</span></div>
               </article>
             ); }) : <div className="rounded-3xl border border-dashed border-gray-200 bg-white p-12 text-center"><p className="text-4xl">📥</p><h2 className="mt-4 text-xl font-black">No orders yet</h2></div>}</div>

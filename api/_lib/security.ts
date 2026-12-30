@@ -1,12 +1,15 @@
 import { createHmac, createHash, timingSafeEqual } from "node:crypto";
 import { kv } from "./kv.js";
+import { postgres } from "./postgres.js";
 
 const COOKIE = "eliah_owner";
 const SESSION_SECONDS = 8 * 60 * 60;
 
 export function configured() {
-  return !!(process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN &&
-    process.env.OWNER_PASSWORD && process.env.OWNER_PASSWORD.length >= 32 &&
+  const storage = process.env.ELIAH_STORE_BACKEND === "postgres"
+    ? (process.env.ELIAH_POSTGRES_URL || (process.env.ELIAH_USE_VERCEL_POSTGRES === "true" && process.env.POSTGRES_URL))
+    : ((process.env.KV_REST_API_URL || process.env.ELIAH_KV_REST_API_URL) && (process.env.KV_REST_API_TOKEN || process.env.ELIAH_KV_REST_API_TOKEN));
+  return !!(storage && process.env.OWNER_PASSWORD && process.env.OWNER_PASSWORD.length >= 32 &&
     process.env.OWNER_SESSION_SECRET && process.env.OWNER_SESSION_SECRET.length >= 32);
 }
 
@@ -42,6 +45,15 @@ export function sameOrigin(req: any) {
 export async function rateLimit(req: any, scope: string, max: number, seconds: number) {
   const ip = String(req.headers["x-vercel-forwarded-for"] || "unknown").split(",")[0].trim();
   const key = `rate:${scope}:${createHash("sha256").update(ip).digest("hex")}`;
+  if (process.env.ELIAH_STORE_BACKEND === "postgres") {
+    const result = await postgres().query(`INSERT INTO eliah_store.request_limits(key,count,expires_at)
+      VALUES ($1,1,now()+($2::int * interval '1 second'))
+      ON CONFLICT (key) DO UPDATE SET
+        count=CASE WHEN eliah_store.request_limits.expires_at <= now() THEN 1 ELSE eliah_store.request_limits.count+1 END,
+        expires_at=CASE WHEN eliah_store.request_limits.expires_at <= now() THEN excluded.expires_at ELSE eliah_store.request_limits.expires_at END
+      RETURNING count`, [key, seconds]);
+    return result.rows[0].count <= max;
+  }
   const count = await kv.eval<[number], number>(
     "local n=redis.call('INCR',KEYS[1]); if n == 1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n",
     [key], [seconds]

@@ -3,18 +3,19 @@ import StoreFront from "./pages/StoreFront";
 import snapshot from "virtual:storefront-snapshot";
 const OwnerDashboard = lazy(() => import("./pages/OwnerDashboard"));
 import { iPhones as defaultIPhones, orders as defaultOrders, products as defaultProducts, sales as defaultSales, settings as defaultSettings, defaultDeliveryLocations, type BusinessSettings, type CustomerOrder, type IPhoneModel, type Product, type Sale, type DeliveryLocation } from "./data";
-import { ApiError, getSession, loadAllBlobs, debouncedSave, login, logout, createOrder, editOrder, cancelSaves, flushSaves } from "./lib/blobsClient";
+import { ApiError, getSession, loadAllBlobs, debouncedSave, login, logout, createOrder, editOrder, cancelSaves, flushSaves, setInventoryRevision } from "./lib/blobsClient";
 
 // Public fallback only; owner defaults and saved settings remain unchanged.
 const publicFallbackSettings = { ...defaultSettings, location: "Kitwe, Zambia", phone: "+260 776 070 758", whatsapp: "+260776070758", email: "Eliahmadz@icloud.com" };
 
-function useOwnerSave(key: string, value: unknown, owner: boolean, onError: (message: string) => void) {
+function useOwnerSave(key: string, value: unknown, owner: boolean, onError: (message: string) => void, skip?: { current: boolean }) {
   const active = useRef(false);
   useEffect(() => {
     if (!owner) { active.current = false; return; }
     if (!active.current) { active.current = true; return; }
+    if (skip?.current) { skip.current = false; return; }
     debouncedSave(key, value, onError);
-  }, [key, value, owner, onError]);
+  }, [key, value, owner, onError, skip]);
 }
 
 export default function App() {
@@ -38,8 +39,11 @@ export default function App() {
   const orderRevision = useRef(0);
   const orderUpdates = useRef(0);
   const ordersBeingUpdated = useRef(new Set<string>());
+  const skipProductSave = useRef(false);
+  const skipPhoneSave = useRef(false);
 
   function applyData(data: Record<string, unknown>, privateData: boolean) {
+    if (privateData) setInventoryRevision(data.inventoryRevision);
     setProducts(Array.isArray(data.products) ? data.products as Product[] : defaultProducts);
     setIPhones(Array.isArray(data.iphones) ? data.iphones as IPhoneModel[] : defaultIPhones);
     const baseSettings = privateData ? defaultSettings : publicFallbackSettings;
@@ -86,8 +90,8 @@ export default function App() {
     }, 15000);
     return () => window.clearInterval(id);
   }, [owner]);
-  useOwnerSave("products", products, owner, setError);
-  useOwnerSave("iphones", iPhones, owner, setError);
+  useOwnerSave("products", products, owner, setError, skipProductSave);
+  useOwnerSave("iphones", iPhones, owner, setError, skipPhoneSave);
   useOwnerSave("settings", settings, owner, setError);
   useOwnerSave("sales", sales, owner, setError);
   useOwnerSave("deliveryLocations", deliveryLocations, owner, setError);
@@ -127,8 +131,18 @@ export default function App() {
     orderUpdates.current += 1;
     orderRevision.current += 1;
     try {
+      await flushSaves();
       await editOrder(id, status);
       setOrders(current => status === "delete" ? current.filter(order => order.id !== id) : current.map(order => order.id === id ? { ...order, status } : order));
+      try {
+        const data = await loadAllBlobs(true);
+        setInventoryRevision(data.inventoryRevision);
+        if (Array.isArray(data.products)) { skipProductSave.current = true; setProducts(data.products as Product[]); }
+        if (Array.isArray(data.iphones)) { skipPhoneSave.current = true; setIPhones(data.iphones as IPhoneModel[]); }
+      } catch {
+        setInventoryRevision(undefined);
+        setError("Order updated, but inventory could not refresh. Export any unsaved changes and reload before editing inventory.");
+      }
     } finally {
       orderRevision.current += 1;
       orderUpdates.current -= 1;

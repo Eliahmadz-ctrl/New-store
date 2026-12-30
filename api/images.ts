@@ -2,6 +2,9 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { createHash } from "node:crypto";
 import { kv } from "./_lib/kv.js";
 import { isOwner, json, rateLimit, sameOrigin } from "./_lib/security.js";
+import { postgres } from "./_lib/postgres.js";
+import { postgresBackend } from "./_lib/postgres-app.js";
+import { copyImageToPostgres, readPostgresImage } from "./_lib/postgres-images.js";
 
 // Images are stored independently from the catalog, avoiding the request-size
 // limit for whole-catalog saves. IDs are content hashes, so duplicates are reused.
@@ -27,12 +30,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const id = req.query?.id;
     if (typeof id !== "string" || !idPattern.test(id)) return json(res, 400, { error: "Invalid image ID" });
     try {
-      const image = imageBytes(await kv.get(`image:${id}`));
+      const image = postgresBackend() ? await readPostgresImage(postgres(), id) : imageBytes(await kv.get(`image:${id}`));
       if (!image) return json(res, 404, { error: "Image not found" });
       return res.status(200).setHeader("Content-Type", `image/${image.type}`).setHeader("X-Content-Type-Options", "nosniff").setHeader("Cache-Control", "public, max-age=31536000, immutable").send(image.bytes);
     } catch { return json(res, 503, { error: "Image storage unavailable" }); }
   }
   if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" });
+  if (process.env.ELIAH_MIGRATION_FREEZE === "true") return json(res, 503, { error: "Store updates are temporarily paused for migration. Please try again shortly." });
   if (!sameOrigin(req)) return json(res, 403, { error: "Invalid origin" });
   if (!isOwner(req)) return json(res, 401, { error: "Owner authentication required" });
   const image = imageBytes(req.body?.image);
@@ -40,7 +44,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const id = createHash("sha256").update(image.type).update(image.bytes).digest("hex");
   try {
     if (!(await rateLimit(req, "image-upload", 200, 3600))) return json(res, 429, { error: "Too many uploads. Try again later." });
-    await kv.set(`image:${id}`, req.body.image);
+    if (postgresBackend()) await copyImageToPostgres(postgres(), id, req.body.image);
+    else await kv.set(`image:${id}`, req.body.image);
     return json(res, 200, { url: `/api/images?id=${id}` });
   } catch { return json(res, 503, { error: "Image storage unavailable" }); }
 }

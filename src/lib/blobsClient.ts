@@ -37,10 +37,12 @@ export const uploadImage = (image: string) => request("images", { method: "POST"
 const timers = new Map<string, number>();
 const pending = new Map<string, unknown>();
 const inflight = new Map<string, Promise<void>>();
+let inventoryRevision: string | undefined;
+export function setInventoryRevision(value: unknown) { inventoryRevision = typeof value === "string" ? value : undefined; }
 function send(key: string, value: unknown): Promise<void> {
   const previous = inflight.get(key) || Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {
-    await request("save-data", { method: "POST", body: JSON.stringify({ key, value }) });
+    await request("save-data", { method: "POST", body: JSON.stringify({ key, value, inventoryRevision }) });
     if (pending.get(key) === value) pending.delete(key);
   });
   inflight.set(key, task);
