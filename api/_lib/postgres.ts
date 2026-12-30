@@ -22,10 +22,8 @@ export function postgresConfig(env: NodeJS.ProcessEnv = process.env): PoolConfig
     const pooler = url.hostname.endsWith('.pooler.supabase.com') && url.username.endsWith(`.${expected}`);
     if (!direct && !pooler) throw new Error("Invalid PostgreSQL configuration");
     // node-postgres connection-string parameters can override the TLS object.
-    // Permit the integration's sslmode only, then remove it and enforce full
-    // certificate verification ourselves. Unknown/unsafe options fail closed.
-    const params = [...url.searchParams.entries()];
-    if (params.length > 1 || params.some(([key, value]) => key !== 'sslmode' || !['require', 'verify-full'].includes(value))) throw new Error("Invalid PostgreSQL configuration");
+    // The integration includes pooler-specific parameters; do not forward any
+    // of them. Use the verified host and user above and enforce TLS ourselves.
     url.search = '';
   } else if (url.search) {
     throw new Error("Invalid PostgreSQL configuration");
