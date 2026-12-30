@@ -3,14 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Eliah & Co. — Curated Style, Zambian Prices</title>
-    <meta name="description" content="Eliah & Co. — Zambia's curated retail brand for streetwear, accessories, electronics and beauty. All prices in ZMW." />
+    <title>Eliah &amp; Co. — Curated Style, Zambian Prices</title>
+    <meta name="description" content="Eliah &amp; Co. — Zambia's curated retail brand for streetwear, accessories, electronics and beauty. All prices in ZMW." />
     <meta name="theme-color" content="#1a1a1a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <style>
+      .initial-store {font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1a1a1a;background:#fafafa;line-height:1.6;margin:-8px}
+      .initial-store * {box-sizing:border-box}.initial-store a {color:inherit}.initial-store header {padding:1rem 5%;background:white;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+      .initial-store nav {display:flex;gap:1rem}.initial-store header strong {letter-spacing:.15em}.initial-store .hero {background:#1a1a1a;color:white;padding:4rem 6%}
+      .initial-store h1 {font-size:clamp(2rem,6vw,4rem);line-height:1.1;font-weight:400;max-width:40rem}.initial-store section:not(.hero) {padding:3rem 6%}.initial-store #contact {background:#f5f0eb}
+      .initial-store .contact-list {display:grid;gap:.5rem}.initial-store .grid-shell {min-height:4rem}.initial-store .muted {color:#5b554e}
+    </style>
   </head>
   <body>
-    <div id="root"><main style="font-family:system-ui,sans-serif;padding:3rem 1.5rem;color:#1a1a1a;text-align:center"><h1>Eliah &amp; Co.</h1><p>Opening the store…</p><p>If this takes too long, check your connection and reload the page.</p><noscript>Please enable JavaScript to browse the store.</noscript></main></div>
+    <div id="root">
+      <div class="initial-store">
+        <header><strong>ELIAH &amp; CO.</strong><nav aria-label="Main navigation"><a href="#shop">Shop</a><a href="#contact">Contact</a></nav></header>
+        <main>
+          <section class="hero"><p>CURATED STYLE, ZAMBIAN PRICES</p><h1>Style that speaks for itself.</h1><p>Curated fashion, accessories and electronics delivered across Zambia.</p><a href="#shop">Explore our collection</a></section>
+          <section id="shop"><h2>Shop our range</h2><div class="grid-shell"><p class="muted">Product availability is being loaded. For help, contact us below.</p><noscript><p>Enable JavaScript to browse products and place an order, or contact us directly.</p></noscript></div></section>
+          <section id="contact"><h2>Contact Eliah &amp; Co.</h2><div class="contact-list"><span>Kitwe, Zambia</span><a href="tel:+260776070758">+260 776 070 758</a><a href="https://wa.me/260776070758">WhatsApp: +260 776 070 758</a><a href="mailto:Eliahmadz@icloud.com">Eliahmadz@icloud.com</a></div><p class="muted">Contact details are saved with this page and may change.</p></section>
+        </main>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

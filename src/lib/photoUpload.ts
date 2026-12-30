@@ -1,3 +1,5 @@
+import { RequestTimeoutError, uploadImage } from "./blobsClient";
+
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const MAX_STORED_BYTES = 300 * 1024;
 const MAX_DIMENSION = 1600;
@@ -57,19 +59,12 @@ export async function preparePhoto(file: File): Promise<string> {
 
 export async function uploadPhoto(file: File): Promise<string> {
   const image = await preparePhoto(file);
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 60000);
   try {
-    const response = await fetch("/api/images", { method: "POST", signal: controller.signal, headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ image }) });
-    if (!response.ok) {
-      const result = await response.json().catch(() => ({}));
-      throw new Error(result.error || `Could not upload photo (${response.status}).`);
-    }
-    const result = await response.json();
+    const result = await uploadImage(image);
     if (typeof result.url !== "string" || !/^\/api\/images\?id=[a-f0-9]{64}$/.test(result.url)) throw new Error("The photo upload returned an invalid response.");
     return result.url;
   } catch (err) {
-    if (controller.signal.aborted) throw new Error("The photo upload timed out. Please try again.");
+    if (err instanceof RequestTimeoutError) throw new Error("The photo upload timed out. Please try again.");
     throw err;
-  } finally { globalThis.clearTimeout(timer); }
+  }
 }

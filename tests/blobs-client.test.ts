@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, createOrder, getSession, loadAllBlobs } from '../src/lib/blobsClient';
+import { ApiError, RequestTimeoutError, createOrder, getSession, loadAllBlobs } from '../src/lib/blobsClient';
 
 test('catalogue reload bypasses cache and order conflicts preserve HTTP status', async () => {
   const original = globalThis.fetch;
@@ -34,6 +34,36 @@ test('session and catalog reads work on browsers without AbortSignal.timeout or 
     Object.defineProperty(AbortSignal, 'timeout', { value: originalTimeout, configurable: true, writable: true });
     Object.assign(globalThis, { fetch: originalFetch, AbortController: originalController });
   }
+});
+
+test('blocked reads and writes time out, abort and never automatically repeat a write', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalSetTimeout = globalThis.setTimeout;
+  let trigger!: () => void;
+  let interval = 0;
+  let signal: AbortSignal | null | undefined;
+  let calls = 0;
+  globalThis.setTimeout = ((callback: () => void, ms?: number) => {
+    interval = Number(ms);
+    trigger = callback;
+    return originalSetTimeout(() => {}, 60000);
+  }) as typeof setTimeout;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    calls++;
+    signal = init?.signal;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+  try {
+    const read = loadAllBlobs();
+    assert.equal(interval, 9000);
+    trigger();
+    await assert.rejects(read, RequestTimeoutError);
+    assert.equal(signal?.aborted, true);
+    const write = createOrder({ idempotencyKey: 'test' });
+    trigger();
+    await assert.rejects(write, RequestTimeoutError);
+    assert.equal(calls, 2);
+  } finally { globalThis.fetch = originalFetch; globalThis.setTimeout = originalSetTimeout; }
 });
 
 test('flushing a save waits for the in-flight request instead of posting it twice', async () => {

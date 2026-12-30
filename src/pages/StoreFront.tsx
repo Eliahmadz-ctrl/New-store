@@ -13,7 +13,7 @@ import {
   variantStock,
 } from "../data";
 import { galleryWithExamples } from "../lib/media";
-import { ApiError } from "../lib/blobsClient";
+import { ApiError, RequestTimeoutError } from "../lib/blobsClient";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
 
 function K(n: number) {
@@ -79,18 +79,24 @@ export default function StoreFront({
   onSwitchToOwner,
   orderingAvailable = true,
   loadingShared = false,
+  onRetryCatalog,
   onRefreshCatalog,
 }: {
   products: Product[];
   iPhones: IPhoneModel[];
   settings: BusinessSettings;
   deliveryLocations: DeliveryLocation[];
-  onCreateOrder: (order: CustomerOrder & { idempotencyKey?: string }) => Promise<void>;
+  onCreateOrder: (order: CustomerOrder & { idempotencyKey?: string }) => Promise<{ orderId?: string } | void>;
   onSwitchToOwner: () => void;
   orderingAvailable?: boolean;
   loadingShared?: boolean;
+  onRetryCatalog?: () => void;
   onRefreshCatalog?: () => Promise<{ products: Product[]; iPhones: IPhoneModel[]; deliveryLocations: DeliveryLocation[] }>;
 }) {
+  useEffect(() => {
+    // The static shell may already have scrolled here before React replaced it.
+    if (window.location.hash === "#contact") document.getElementById("contact")?.scrollIntoView?.();
+  }, []);
   const [activeCat, setActiveCat] = useState("All");
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -141,6 +147,7 @@ export default function StoreFront({
   const [customerEmail, setCustomerEmail] = useState("");
   const [orderNote, setOrderNote] = useState("");
   const [orderSuccess, setOrderSuccess] = useState("");
+  const [orderReference, setOrderReference] = useState("");
   const [orderError, setOrderError] = useState("");
   const [orderPending, setOrderPending] = useState(false);
   const retryKey = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -200,6 +207,7 @@ export default function StoreFront({
     const items = cart.map((item) => `• ${item.qty} x ${item.product.name} (${item.color}) — ${K(item.product.unitPrice * item.qty)}`).join("\n");
     return encodeURIComponent(
       `*New Order for ${settings.businessName}*\n\n` +
+      `${orderSuccess && orderReference ? `*Order reference:* ${orderReference}\n` : ""}` +
       `*Customer:* ${customerName.trim() || "Not provided"}\n` +
       `*Phone:* ${customerPhone.trim() || "Not provided"}\n` +
       `*Email:* ${customerEmail.trim() || "Not provided"}\n` +
@@ -294,9 +302,10 @@ export default function StoreFront({
     try {
       const fingerprint = JSON.stringify([order.customerName, order.phone, order.email, order.note, order.deliveryLocationId, order.deliveryFee, order.items.map(item => [item.id, item.color, item.qty, item.price])]);
       if (!retryKey.current || retryKey.current.fingerprint !== fingerprint) retryKey.current = { fingerprint, key: crypto.randomUUID() };
-      await onCreateOrder({ ...order, idempotencyKey: retryKey.current.key });
+      const result = await onCreateOrder({ ...order, idempotencyKey: retryKey.current.key });
+      setOrderReference(result?.orderId || "");
       retryKey.current = null;
-      setOrderSuccess("Order sent! Use WhatsApp, email or SMS below to notify the owner.");
+      setOrderSuccess("Order sent! This is an order request, not a payment. Stock is not reserved; the owner will confirm availability.");
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && onRefreshCatalog) {
         try {
@@ -321,7 +330,9 @@ export default function StoreFront({
         } catch {
           setOrderError("We could not check the latest availability. Your cart is still here; please try again or contact the store.");
         }
-      } else setOrderError(err instanceof Error ? err.message : "Could not send order. Please try again.");
+      } else if (err instanceof RequestTimeoutError || !(err instanceof ApiError)) {
+        setOrderError("We could not confirm whether your order was received. Retry without changing the details, or contact the store before placing another order.");
+      } else setOrderError(err.message);
     }
     finally { setOrderPending(false); }
   }
@@ -329,6 +340,7 @@ export default function StoreFront({
   function startAnotherOrder() {
     setCart([]);
     setOrderSuccess("");
+    setOrderReference("");
     setOrderError("");
     setCustomerName("");
     setCustomerPhone("");
@@ -441,6 +453,10 @@ export default function StoreFront({
           <p className="text-sm font-medium tracking-[0.3em] uppercase mb-3" style={{ color: accent }}>Collection</p>
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-light tracking-tight">Shop Our Range</h2>
         </div>
+        {!orderingAvailable && <div role={loadingShared ? "status" : "alert"} className="mb-6 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
+          {loadingShared ? "Updating catalog availability…" : "Could not reach the catalog on this connection. Orders are paused."} The preview may be out of date.
+          {!loadingShared && onRetryCatalog && <button type="button" onClick={onRetryCatalog} className="ml-2 font-bold underline">Retry</button>}
+        </div>}
         <div className="mb-10 space-y-6">
           <div className="max-w-md mx-auto relative">
             <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg>
@@ -682,7 +698,8 @@ export default function StoreFront({
                   <div className="mt-6 space-y-4">
                     {orderSuccess ? (
                       <div className="rounded-2xl bg-green-50 p-4 text-center">
-                        <p className="text-sm font-bold text-green-700">{orderSuccess}</p>
+                        <p role="status" className="text-sm font-bold text-green-700">{orderSuccess}</p>
+                        {orderReference && <p className="mt-2 break-all text-xs font-semibold text-green-800">Order reference: {orderReference}</p>}
                         <p className="mt-2 text-xs text-green-600">Choose how to send your order details to the owner:</p>
                         <div className="mt-3 grid grid-cols-3 gap-2">
                           <a href={checkoutUrl} target="_blank" rel="noreferrer" className="rounded-full bg-[#25D366] px-3 py-3 text-xs font-bold text-white text-center">WhatsApp</a>
@@ -714,6 +731,7 @@ export default function StoreFront({
                           <div className="flex justify-between text-sm font-bold text-gray-500"><span>Delivery Fee</span><span>{deliveryFee === 0 ? "Free" : `K${deliveryFee}`}</span></div>
                           <div className="flex justify-between text-lg font-bold border-t border-gray-200 pt-2"><span>Grand Total</span><span>{K(grandTotal)}</span></div>
                         </div>
+                        <p className="text-xs leading-relaxed text-gray-600">Submitting sends an order request; no payment is collected here. Stock is not reserved, and the owner will confirm availability.</p>
                         {orderError && <p role="alert" className="text-sm text-red-700">{orderError}</p>}
                         <button onClick={submitOrder} disabled={orderPending || !orderingAvailable} className="block w-full rounded-full py-4 text-center font-semibold text-white transition-colors disabled:opacity-50" style={{ backgroundColor: accent }}>{orderPending ? "Submitting…" : "Submit Order to Owner"}</button>
                       </>

@@ -2,38 +2,38 @@ const BASE = "/api";
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); this.name = "ApiError"; }
 }
-async function request(path: string, init?: RequestInit): Promise<any> {
-  const res = await fetch(`${BASE}/${path}`, { ...init, headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) } });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(body.error || `Request failed (${res.status})`, res.status);
-  }
-  return res.json();
+export class RequestTimeoutError extends Error {
+  constructor() { super("Request timed out"); this.name = "RequestTimeoutError"; }
 }
-// AbortSignal.timeout is missing in some browsers. Calling it during initial
-// rendering used to throw synchronously and could leave a blank page. Keep a
-// timeout even on older browsers without AbortController.
-async function timedRead(path: string) {
+const REQUEST_TIMEOUT_MS = 9000;
+// Bound both the fetch and response body; retain a deadline on older browsers
+// without AbortController. Never automatically repeat a write after timeout.
+async function request(path: string, init?: RequestInit): Promise<any> {
   const controller = typeof AbortController === "function" ? new AbortController() : undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timeout = setTimeout(() => {
-      controller?.abort();
-      reject(new Error("Request timed out"));
-    }, 10000);
+    timeout = setTimeout(() => { reject(new RequestTimeoutError()); controller?.abort(); }, REQUEST_TIMEOUT_MS);
   });
-  try {
-    return await Promise.race([request(path, { cache: "no-store", ...(controller ? { signal: controller.signal } : {}) }), deadline]);
-  } finally { if (timeout) clearTimeout(timeout); }
+  const operation = async () => {
+    const res = await fetch(`${BASE}/${path}`, { ...init, ...(controller ? { signal: controller.signal } : {}), headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) } });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new ApiError(body.error || `Request failed (${res.status})`, res.status);
+    }
+    return res.json();
+  };
+  try { return await Promise.race([operation(), deadline]); }
+  finally { if (timeout) clearTimeout(timeout); }
 }
 export async function loadAllBlobs(owner = false) {
-  return timedRead(owner ? "load-data?view=owner" : "load-data?view=public");
+  return request(owner ? "load-data?view=owner" : "load-data?view=public", { cache: "no-store" });
 }
-export const getSession = () => timedRead("owner-session");
+export const getSession = () => request("owner-session", { cache: "no-store" });
 export const login = (password: string) => request("owner-session", { method: "POST", body: JSON.stringify({ password }) });
 export const logout = () => request("owner-session", { method: "DELETE" });
 export const createOrder = (order: unknown) => request("orders", { method: "POST", body: JSON.stringify(order) });
 export const editOrder = (id: string, status: string) => request("orders", { method: "PATCH", body: JSON.stringify({ id, status }) });
+export const uploadImage = (image: string) => request("images", { method: "POST", body: JSON.stringify({ image }) });
 const timers = new Map<string, number>();
 const pending = new Map<string, unknown>();
 const inflight = new Map<string, Promise<void>>();

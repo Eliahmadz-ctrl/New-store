@@ -19,13 +19,21 @@ const values: Record<string, unknown> = {
   sales: [{ id: "private-sale" }], orders: [{ id: "private-order", phone: "private" }],
 };
 const hits: Record<string, number> = {};
+let simulateConcurrentOrder = false;
+let failConcurrentReferenceLookup = false;
 globalThis.fetch = (async (_url: any, init?: RequestInit) => {
   if (String(_url).includes("api.resend.com") || String(_url).includes("api.twilio.com")) return new Response(null, { status: 503 });
   const cmds = JSON.parse(String(init?.body));
   function run(cmd: any[]) {
     const [name, key, value] = cmd;
     switch (String(name).toLowerCase()) {
-      case "get": return { result: values[key] === undefined ? null : JSON.stringify(values[key]) };
+      case "get": {
+        if (failConcurrentReferenceLookup && String(key).startsWith("order-retry:") && values[key]) {
+          failConcurrentReferenceLookup = false;
+          return { error: "Lookup unavailable" };
+        }
+        return { result: values[key] === undefined ? null : JSON.stringify(values[key]) };
+      }
       case "incr": hits[key] = (hits[key] || 0) + 1; return { result: hits[key] };
       case "expire": return { result: 1 };
       case "set": try { values[key] = JSON.parse(value); } catch { values[key] = value; } return { result: "OK" };
@@ -33,6 +41,13 @@ globalThis.fetch = (async (_url: any, init?: RequestInit) => {
         if (String(key).includes("INCR")) { const rateKey = cmd[3]; hits[rateKey] = (hits[rateKey] || 0) + 1; return { result: hits[rateKey] }; }
         if (String(key).includes("KEYS[2]")) {
           const [, , , ordersKey, retryKey, rawOrder, digest, metadata] = cmd;
+          if (simulateConcurrentOrder) {
+            simulateConcurrentOrder = false;
+            const winner = { ...JSON.parse(rawOrder), id: "concurrent-winner" };
+            values[ordersKey] = [winner, ...((values[ordersKey] as unknown[]) || [])];
+            values[retryKey] = { digest, id: winner.id };
+            return { result: 0 };
+          }
           const saved = values[retryKey] as { digest: string } | undefined;
           if (saved) return { result: saved.digest === digest ? 0 : -1 };
           values[ordersKey] = [JSON.parse(rawOrder), ...((values[ordersKey] as unknown[]) || [])];
@@ -188,12 +203,51 @@ test("order retry keys prevent duplicate orders, and changed payloads are reject
   const order = { idempotencyKey: "d338e43a-8f7c-4e74-9104-39655b81e512", customerName: "Test", phone: "123", deliveryLocationId: "pickup", deliveryFee: 0, items: [{ id: "one", color: "Black", qty: 1, price: 25 }] };
   try {
     let res = response(); await orders(req("POST", order), res); assert.equal(res.code, 201);
+    const reference = res.body.orderId;
+    assert.equal(reference, (values.orders as any[])[0].id);
+    assert.match(reference, /^[0-9a-f-]{36}$/i);
     values.products = []; // a retry after a lost response must succeed even if stock changed
     res = response(); await orders(req("POST", order), res); assert.equal(res.code, 201);
+    assert.equal(res.body.orderId, reference);
     assert.equal((values.orders as unknown[]).length, 1);
+    // Older metadata may not include a reference, but the retry remains successful.
+    const metadata = values[`order-retry:${order.idempotencyKey}`] as { digest: string; id?: string };
+    delete metadata.id;
+    res = response(); await orders(req("POST", order), res);
+    assert.equal(res.code, 201);
+    assert.equal(res.body.orderId, undefined);
     res = response(); await orders(req("POST", { ...order, phone: "999" }), res); assert.equal(res.code, 409);
     assert.equal((values.orders as unknown[]).length, 1);
   } finally { values.products = beforeProducts; values.orders = beforeOrders; }
+});
+
+test("concurrent duplicate checkout returns the stored order reference", async () => {
+  const beforeProducts = values.products, beforeOrders = values.orders;
+  values.products = [{ id: "one", name: "Hat", unitPrice: 25, variants: [{ color: "Black", stock: 4 }] }];
+  values.orders = [];
+  const order = { idempotencyKey: "a149e43a-8f7c-4e74-9104-39655b81e512", customerName: "Test", phone: "123", deliveryLocationId: "pickup", deliveryFee: 0, items: [{ id: "one", color: "Black", qty: 1, price: 25 }] };
+  try {
+    simulateConcurrentOrder = true;
+    const res = response(); await orders(req("POST", order), res);
+    assert.equal(res.code, 201);
+    assert.equal(res.body.orderId, "concurrent-winner");
+    assert.equal((values.orders as unknown[]).length, 1);
+  } finally { simulateConcurrentOrder = false; values.products = beforeProducts; values.orders = beforeOrders; }
+});
+
+test("a failed reference lookup after a concurrent save does not reject the order", async () => {
+  const beforeProducts = values.products, beforeOrders = values.orders;
+  values.products = [{ id: "one", name: "Hat", unitPrice: 25, variants: [{ color: "Black", stock: 4 }] }];
+  values.orders = [];
+  const order = { idempotencyKey: "b149e43a-8f7c-4e74-9104-39655b81e512", customerName: "Test", phone: "123", deliveryLocationId: "pickup", deliveryFee: 0, items: [{ id: "one", color: "Black", qty: 1, price: 25 }] };
+  try {
+    simulateConcurrentOrder = true;
+    failConcurrentReferenceLookup = true;
+    const res = response(); await orders(req("POST", order), res);
+    assert.equal(res.code, 201);
+    assert.equal(res.body.orderId, undefined);
+    assert.equal((values.orders as unknown[]).length, 1);
+  } finally { simulateConcurrentOrder = false; failConcurrentReferenceLookup = false; values.products = beforeProducts; values.orders = beforeOrders; }
 });
 
 test('phone checkout uses saved colour stock and rejects duplicate items and negative delivery', async () => {

@@ -18,8 +18,15 @@ function storefrontSnapshot(): Plugin {
     resolveId(source: string) { if (source === id) return `\0${id}`; },
     async load(source: string) {
       if (source !== `\0${id}`) return;
-      if (process.env.VERCEL_ENV !== "production") return "export default {}";
-      const response = await fetch("https://new-store-omega.vercel.app/api/load-data", { signal: AbortSignal.timeout(20000) });
+      const snapshotUrl = process.env.STOREFRONT_SNAPSHOT_URL;
+      if (!snapshotUrl) {
+        if (process.env.VERCEL_ENV === "production") throw new Error("STOREFRONT_SNAPSHOT_URL must be configured for production builds");
+        return "export default {}";
+      }
+      let url: URL;
+      try { url = new URL(snapshotUrl); } catch { throw new Error("Invalid STOREFRONT_SNAPSHOT_URL"); }
+      if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("STOREFRONT_SNAPSHOT_URL must be a public HTTPS URL without credentials");
+      const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
       if (!response.ok) throw new Error(`Could not capture public storefront snapshot (${response.status})`);
       const data = publicSnapshot(await response.json());
       const snapshot = externalizeSnapshotImages(data, (fileName, source) => this.emitFile({ type: "asset", fileName, source }));

@@ -236,6 +236,22 @@ test("ordering is disabled for the snapshot and enabled when shared data is read
   } finally { cleanup(); dom.window.close(); }
 });
 
+test("catalog failure keeps contact visible and offers a working retry", async () => {
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#contact" });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
+  Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
+  const { render, fireEvent, cleanup } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  let retried = 0;
+  try {
+    const ui = render(<StoreFront products={[defaults[0]]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => {}} onSwitchToOwner={() => {}} orderingAvailable={false} loadingShared={false} onRetryCatalog={() => retried++} />);
+    assert.match(ui.getByRole("alert").textContent || "", /Could not reach the catalog.*Orders are paused/);
+    assert.ok(ui.container.querySelector("#contact"));
+    fireEvent.click(ui.getByRole("button", { name: "Retry" }));
+    assert.equal(retried, 1);
+  } finally { cleanup(); dom.window.close(); }
+});
+
 test("checkout updates a changed cart without refreshing or submitting twice", async () => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "https://shop.example/#shop" });
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement });
@@ -254,7 +270,7 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     function Shop() {
       const [catalog, setCatalog] = useState({ products: [product], deliveryLocations: defaultDeliveryLocations });
       return <StoreFront products={catalog.products} iPhones={[]} settings={settings} deliveryLocations={catalog.deliveryLocations}
-        onCreateOrder={async order => { orders.push(order); if (orders.length === 1) throw new ApiError("Price or stock changed. Refresh and try again.", 409); }}
+        onCreateOrder={async order => { orders.push(order); if (orders.length === 1) throw new ApiError("Price or stock changed. Refresh and try again.", 409); return { orderId: "saved-order-reference" }; }}
         onRefreshCatalog={async () => { refreshes++; setCatalog({ products: [updated], deliveryLocations: locations }); return { products: [updated], iPhones: [], deliveryLocations: locations }; }} onSwitchToOwner={() => {}} />;
     }
     const ui = render(<Shop />);
@@ -266,6 +282,8 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     assert.ok(ui.getByRole("button", { name: `Increase ${product.name} quantity` }).matches(":disabled"));
     fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
     fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "12345" } });
+    assert.ok(ui.getByText(/no payment is collected here/i));
+    assert.ok(ui.getByText(/stock is not reserved/i));
     fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
     await waitFor(() => assert.match(ui.getByRole("alert").textContent || "", /review the details/i));
     assert.equal(orders.length, 1);
@@ -273,7 +291,9 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     assert.equal((ui.getByPlaceholderText("Full Name") as HTMLInputElement).value, "Jane");
     assert.match(ui.getByText(/K65\.00 \| Black/).textContent || "", /K65/);
     fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
-    await waitFor(() => assert.ok(ui.getByText(/Order sent!/)));
+    await waitFor(() => assert.match(ui.getByText(/Order sent!/).textContent || "", /not a payment.*stock is not reserved/i));
+    assert.ok(ui.getByText("Order reference: saved-order-reference"));
+    assert.match(decodeURIComponent(ui.getByRole("link", { name: "WhatsApp" }).getAttribute("href") || ""), /Order reference:\* saved-order-reference/);
     assert.equal(orders.length, 2);
     assert.equal(orders[1].items[0].price, 65);
     assert.equal(orders[1].items[0].qty, 1);
