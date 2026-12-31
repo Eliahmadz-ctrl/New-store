@@ -285,6 +285,10 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     assert.ok(ui.getByText(/no payment is collected here/i));
     assert.ok(ui.getByText(/stock is not reserved/i));
     fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    assert.match(ui.getByRole("alert").textContent || "", /choose a payment preference/i);
+    assert.equal(orders.length, 0);
+    fireEvent.change(ui.getByLabelText("Payment preference"), { target: { value: "mobile_money" } });
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
     await waitFor(() => assert.match(ui.getByRole("alert").textContent || "", /review the details/i));
     assert.equal(orders.length, 1);
     assert.equal(refreshes, 1);
@@ -298,6 +302,8 @@ test("checkout updates a changed cart without refreshing or submitting twice", a
     assert.equal(orders[1].items[0].price, 65);
     assert.equal(orders[1].items[0].qty, 1);
     assert.equal(orders[1].deliveryFee, 5);
+    assert.equal(orders[1].paymentPreference, "mobile_money");
+    assert.match(decodeURIComponent(ui.getByRole("link", { name: "WhatsApp" }).getAttribute("href") || ""), /Manual mobile money transfer/);
     assert.equal(orders[1].total, 70);
     fireEvent.click(ui.getByRole("button", { name: "Start another order" }));
     assert.ok(ui.getByRole("button", { name: "Bag (0)" }));
@@ -322,6 +328,7 @@ test("checkout keeps the customer informed when all cart items disappear", async
     fireEvent.click(ui.getByRole("button", { name: "Bag (1)" }));
     fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
     fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "12345" } });
+    fireEvent.change(ui.getByLabelText("Payment preference"), { target: { value: "on_delivery_pickup" } });
     fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
     await waitFor(() => assert.match(ui.getByRole("alert").textContent || "", /updated/i));
     assert.ok(ui.getByText("Cart is empty"));

@@ -122,3 +122,56 @@ test("a restored bag warns about changed prices and uses the current price", asy
     assert.ok(ui.getByText(/K70\.00 \| Black/));
   } finally { cleanup(); dom.window.close(); }
 });
+
+test("checkout reports unavailable secure request IDs without sending or getting stuck", async () => {
+  const dom = environment();
+  const { render, fireEvent, cleanup } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  let attempts = 0;
+  try {
+    const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async () => { attempts++; return {}; }} onSwitchToOwner={() => {}} />);
+    fireEvent.click(ui.getByRole("button", { name: `Add ${product.name} to cart` }));
+    fireEvent.click(ui.getByRole("button", { name: "Open cart" }));
+    fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
+    fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "0771234567" } });
+    fireEvent.change(ui.getByLabelText("Payment preference"), { target: { value: "on_delivery_pickup" } });
+    Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true });
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    assert.match(ui.getByRole("alert").textContent || "", /cannot create a secure order request/i);
+    assert.equal(attempts, 0);
+    assert.equal((ui.getByRole("button", { name: "Submit Order to Owner" }) as HTMLButtonElement).disabled, false);
+    assert.equal(dom.window.sessionStorage.length, 0);
+  } finally {
+    if (cryptoDescriptor) Object.defineProperty(globalThis, "crypto", cryptoDescriptor);
+    else Reflect.deleteProperty(globalThis, "crypto");
+    cleanup(); dom.window.close();
+  }
+});
+
+test("checkout sends and retries the same secure ID when randomUUID is unavailable", async () => {
+  const dom = environment();
+  const { render, fireEvent, cleanup, waitFor } = await import("@testing-library/react");
+  const { default: StoreFront } = await import("../src/pages/StoreFront");
+  const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const attempts: any[] = [];
+  try {
+    const ui = render(<StoreFront products={[product]} iPhones={[]} settings={settings} deliveryLocations={defaultDeliveryLocations} onCreateOrder={async order => { attempts.push(order); if (attempts.length === 1) throw new RequestTimeoutError(); return { orderId: "reference" }; }} onSwitchToOwner={() => {}} />);
+    fireEvent.click(ui.getByRole("button", { name: `Add ${product.name} to cart` }));
+    fireEvent.click(ui.getByRole("button", { name: "Open cart" }));
+    fireEvent.change(ui.getByPlaceholderText("Full Name"), { target: { value: "Jane" } });
+    fireEvent.change(ui.getByPlaceholderText("Phone Number"), { target: { value: "0771234567" } });
+    fireEvent.change(ui.getByLabelText("Payment preference"), { target: { value: "on_delivery_pickup" } });
+    Object.defineProperty(globalThis, "crypto", { value: { getRandomValues: (bytes: Uint8Array) => { bytes.fill(0x12); return bytes; } }, configurable: true });
+    fireEvent.click(ui.getByRole("button", { name: "Submit Order to Owner" }));
+    await waitFor(() => assert.ok(ui.getByText("Order outcome not confirmed")));
+    assert.equal(attempts[0].idempotencyKey, "12121212-1212-4212-9212-121212121212");
+    fireEvent.click(ui.getByRole("button", { name: "Retry the same order request" }));
+    await waitFor(() => assert.ok(ui.getByText("Order reference: reference")));
+    assert.deepEqual(attempts[1], attempts[0]);
+  } finally {
+    if (cryptoDescriptor) Object.defineProperty(globalThis, "crypto", cryptoDescriptor);
+    else Reflect.deleteProperty(globalThis, "crypto");
+    cleanup(); dom.window.close();
+  }
+});

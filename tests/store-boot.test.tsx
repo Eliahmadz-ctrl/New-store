@@ -46,7 +46,10 @@ test("a stalled session and catalog show an inline retry without hiding contact"
       fireEvent.click(ui.getByRole("button", { name: "Retry" }));
       await waitFor(() => assert.equal(catalogCalls, 2));
       await waitFor(() => assert.equal(ui.queryByRole("alert"), null));
-    } finally { cleanup(); }
+    } finally {
+      // Let React flush work scheduled by the retry before removing its DOM globals.
+      await act(async () => { cleanup(); await new Promise(resolve => originalSetTimeout(resolve, 25)); });
+    }
   } finally {
     await vite?.close();
     globalThis.fetch = originalFetch;

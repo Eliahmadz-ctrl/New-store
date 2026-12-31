@@ -14,6 +14,7 @@ import {
 } from "../data";
 import { galleryWithExamples } from "../lib/media";
 import { ApiError } from "../lib/blobsClient";
+import { createRequestId } from "../lib/requestId";
 import { starterProductDetails, starterPhoneDetails } from "../lib/productDetails";
 import { clearCart, clearPending, clearPendingMarker, hasPendingMarker, readCart, readPending, readReceipts, receiptFromOrder, writeCart, writePending, writePendingMarker, writeReceipts, type OrderReceipt, type PendingOrder } from "../lib/customerStorage";
 
@@ -356,6 +357,9 @@ export default function StoreFront({
     if (!selectedDelivery) { setOrderError("No delivery options are available. Please contact the store."); return; }
     if (!customerName.trim() || !customerPhone.trim()) { setOrderError("Please provide your name and phone number."); return; }
     if (!paymentPreference) { setOrderError("Please choose a payment preference."); return; }
+    let requestId: string;
+    try { requestId = createRequestId(); }
+    catch { setOrderError("This browser cannot create a secure order request. Please update your browser or contact the store directly."); return; }
     setOrderError(""); setOrderPending(true);
     const order: CustomerOrder = {
       id: safeId("order"),
@@ -379,7 +383,7 @@ export default function StoreFront({
         price: item.product.unitPrice,
       })),
     };
-    const pending = { order, key: crypto.randomUUID(), startedAt: Date.now() };
+    const pending = { order, key: requestId, startedAt: Date.now() };
     setPendingOrder(pending);
     setPendingStored(stored("sessionStorage", storage => writePending(storage, pending), false));
     stored("localStorage", writePendingMarker, false);
